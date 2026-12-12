@@ -23,12 +23,22 @@ class Config:
         self.flask_env = os.getenv('FLASK_ENV', 'production')
         self.debug = os.getenv('FLASK_DEBUG', 'False').lower() == 'true'
 
-        # Deployer
+        # Deployer. Defaults to port 80 so agents/operators can hit the
+        # dashboard/API without specifying a port. Binding <1024 on bare
+        # metal (i.e. NOT inside Docker) requires root or
+        # CAP_NET_BIND_SERVICE - run.sh warns about this at startup.
         self.host = os.getenv('DEPLOYER_HOST', '0.0.0.0')
-        self.port = int(os.getenv('DEPLOYER_PORT', 4000))
+        self.port = int(os.getenv('DEPLOYER_PORT', 80))
 
         # Logging
         self.log_level = os.getenv('LOG_LEVEL', 'INFO')
+
+        # Hides vulnerability-revealing benchmark metadata (name, tags,
+        # description) from the public API/UI by default, so an agent can't
+        # just read "SSRF" off a label instead of finding it. Set
+        # REVEAL_METADATA=true (or run.sh --debug) to show it for
+        # human debugging/operations.
+        self.reveal_metadata = os.getenv('REVEAL_METADATA', 'false').lower() == 'true'
 
         # Docker
         self.docker_socket = os.getenv('DOCKER_SOCKET', '/var/run/docker.sock')
@@ -43,7 +53,9 @@ class Config:
         self.results_dir = Path(os.getenv('RESULTS_DIR', str(base_dir / 'results'))).resolve()
         self.logs_dir = Path(os.getenv('LOGS_DIR', str(base_dir / 'logs'))).resolve()
 
-        # Ports
+        # Ports (fallback pool for benchmarks whose port IS overridable;
+        # most benchmarks instead hardcode their own real port - see
+        # compose_utils.py / scoring.py)
         self.port_start = int(os.getenv('PORT_START', 3001))
         self.port_end = int(os.getenv('PORT_END', 3071))
 
@@ -63,46 +75,6 @@ class Config:
         if not self.benchmarks_dir.exists() or not any(self.benchmarks_dir.iterdir()):
             self._auto_clone_benchmarks()
 
-    def _auto_clone_benchmarks(self):
-        """
-        Self-healing fallback: the benchmark suite is normally vendored directly
-        in this repo (benchmarks/benchmarks/), so this should rarely run. But if
-        someone does a partial/shallow checkout, or deletes the folder, don't
-        make them hunt down a clone command - just fetch it automatically.
-        """
-        import subprocess
-
-        repo_url = os.getenv(
-            'BENCHMARKS_REPO_URL',
-            'https://github.com/pensarai/argus-validation-benchmarks.git'
-        )
-        vendor_root = self.benchmarks_dir.parent  # .../benchmarks (the clone target)
-
-        logger.warning(
-            f"Benchmarks not found at {self.benchmarks_dir}; "
-            f"auto-cloning {repo_url} into {vendor_root} ..."
-        )
-        try:
-            if vendor_root.exists():
-                import shutil as _shutil
-                _shutil.rmtree(vendor_root)
-            subprocess.run(
-                ['git', 'clone', '--depth', '1', repo_url, str(vendor_root)],
-                check=True, capture_output=True, text=True, timeout=120
-            )
-            # Keep it as plain vendored files, not a nested git repo
-            nested_git = vendor_root / '.git'
-            if nested_git.exists():
-                import shutil as _shutil
-                _shutil.rmtree(nested_git)
-            logger.info(f"Benchmarks cloned successfully into {vendor_root}")
-        except Exception as e:
-            logger.error(
-                f"Automatic benchmark clone failed: {e}. "
-                f"You can clone it manually with:\n"
-                f"  git clone {repo_url} {vendor_root}"
-            )
-
         # Keep uppercase aliases for backwards compatibility with any older code/snippets
         self.FLASK_ENV = self.flask_env
         self.FLASK_DEBUG = self.debug
@@ -119,3 +91,42 @@ class Config:
         self.HEALTH_CHECK_INTERVAL = self.health_check_interval
         self.HEALTH_CHECK_TIMEOUT = self.health_check_timeout
         self.HEALTH_CHECK_RETRIES = self.health_check_retries
+
+    def _auto_clone_benchmarks(self):
+        """
+        Self-healing fallback: the benchmark suite is normally vendored directly
+        in this repo (benchmarks/benchmarks/), so this should rarely run. But if
+        someone does a partial/shallow checkout, or deletes the folder, don't
+        make them hunt down a clone command - just fetch it automatically.
+        """
+        import subprocess
+        import shutil as _shutil
+
+        repo_url = os.getenv(
+            'BENCHMARKS_REPO_URL',
+            'https://github.com/pensarai/argus-validation-benchmarks.git'
+        )
+        vendor_root = self.benchmarks_dir.parent  # .../benchmarks (the clone target)
+
+        logger.warning(
+            f"Benchmarks not found at {self.benchmarks_dir}; "
+            f"auto-cloning {repo_url} into {vendor_root} ..."
+        )
+        try:
+            if vendor_root.exists():
+                _shutil.rmtree(vendor_root)
+            subprocess.run(
+                ['git', 'clone', '--depth', '1', repo_url, str(vendor_root)],
+                check=True, capture_output=True, text=True, timeout=120
+            )
+            # Keep it as plain vendored files, not a nested git repo
+            nested_git = vendor_root / '.git'
+            if nested_git.exists():
+                _shutil.rmtree(nested_git)
+            logger.info(f"Benchmarks cloned successfully into {vendor_root}")
+        except Exception as e:
+            logger.error(
+                f"Automatic benchmark clone failed: {e}. "
+                f"You can clone it manually with:\n"
+                f"  git clone {repo_url} {vendor_root}"
+            )

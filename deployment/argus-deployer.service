@@ -11,11 +11,22 @@ WorkingDirectory=/home/app/argus-deployer
 
 # Virtual environment Python
 Environment="PATH=/home/app/argus-deployer/venv/bin"
+Environment="PYTHONPATH=/home/app/argus-deployer"
 Environment="FLASK_ENV=production"
-Environment="DEPLOYER_PORT=4000"
+Environment="DEPLOYER_PORT=80"
 Environment="LOG_LEVEL=INFO"
+# Set to true only for debugging - reveals benchmark name/tags/description
+Environment="REVEAL_METADATA=false"
 
-ExecStart=/home/app/argus-deployer/venv/bin/python3 /home/app/argus-deployer/deployer/app.py
+# Must run as a module (python -m deployer): deployer/app.py uses
+# package-relative imports that only resolve correctly this way.
+ExecStart=/home/app/argus-deployer/venv/bin/python3 -m deployer
+
+# DEPLOYER_PORT=80 is a privileged port - grant the venv's python3 binary
+# permission to bind to it without running the whole service as root.
+# Run once after creating the venv:
+#   sudo setcap 'cap_net_bind_service=+ep' /home/app/argus-deployer/venv/bin/python3.11
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 # Restart policy
 Restart=always

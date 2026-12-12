@@ -167,7 +167,7 @@
                 (data.benchmarks || []).forEach(b => {
                     const opt = document.createElement('option');
                     opt.value = b.id;
-                    opt.textContent = `${b.id} - ${b.name}`;
+                    opt.textContent = (b.name && b.name !== b.id) ? `${b.id} - ${b.name}` : b.id;
                     select.appendChild(opt);
                 });
                 if (current) select.value = current;

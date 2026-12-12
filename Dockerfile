@@ -19,11 +19,12 @@ COPY . .
 # Create directories that are written to at runtime
 RUN mkdir -p results logs
 
-# Expose the deployer API/dashboard port
-EXPOSE 4000
+# Expose the deployer API/dashboard port (default 80 - containers can bind
+# to privileged ports without extra capabilities, unlike bare-metal processes)
+EXPOSE 80
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD curl -f http://localhost:4000/health || exit 1
+    CMD curl -f http://localhost:${DEPLOYER_PORT:-80}/health || exit 1
 
 # Run as a module - this is required because deployer/app.py uses
 # package-relative imports internally (`from deployer.config import Config`),

@@ -5,7 +5,7 @@
     <div class="header">
         <h2>Benchmarks</h2>
         <div class="header-controls">
-            <input type="text" id="searchBox" placeholder="Search by id, name or tag..." class="search-box">
+            <input type="text" id="searchBox" placeholder="Search by id..." class="search-box">
             <button class="btn btn-sm" onclick="refreshBenchmarks()">🔄 Refresh</button>
         </div>
     </div>
@@ -70,17 +70,27 @@
             ? `<p class="warn-text">⚠️ Shares port ${b.port} with: ${escapeHtml(b.conflicts_with.join(', '))}</p>`
             : '';
 
+        // Metadata (name/tags) is hidden by default (see --debug / REVEAL_METADATA)
+        // so an agent can't just read the vulnerability class off a label. When
+        // hidden, the API sets name === id, so there's nothing extra to show.
+        const nameRow = (b.name && b.name !== b.id)
+            ? `<p class="bench-name">${escapeHtml(b.name)}</p>`
+            : '';
+        const tagsRow = (b.tags && b.tags.length)
+            ? `<p class="bench-tags">${b.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join(' ')}</p>`
+            : '';
+
         return `
-            <div class="bench-card status-${status || 'idle'}" data-id="${escapeHtml(b.id)}" data-search="${escapeHtml((b.id + ' ' + b.name + ' ' + (b.tags||[]).join(' ')).toLowerCase())}">
+            <div class="bench-card status-${status || 'idle'}" data-id="${escapeHtml(b.id)}">
                 <div class="bench-card-header">
                     <h3>${escapeHtml(b.id)}</h3>
                     <span class="badge-status">${statusLabel}</span>
                 </div>
-                <p class="bench-name">${escapeHtml(b.name)}</p>
+                ${nameRow}
                 <p class="bench-meta">
                     Difficulty: ${b.difficulty ?? '-'} &middot; Port: ${b.port ?? '?'}${b.port_overridable ? ' (flexible)' : ''}
                 </p>
-                <p class="bench-tags">${(b.tags || []).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join(' ')}</p>
+                ${tagsRow}
                 ${urlRow}
                 ${errorRow}
                 ${conflictRow}
@@ -95,7 +105,7 @@
         const grid = document.getElementById('benchmarksGrid');
         const query = (document.getElementById('searchBox').value || '').toLowerCase().trim();
         const filtered = query
-            ? allBenchmarks.filter(b => (b.id + ' ' + b.name + ' ' + (b.tags || []).join(' ')).toLowerCase().includes(query))
+            ? allBenchmarks.filter(b => b.id.toLowerCase().includes(query))
             : allBenchmarks;
 
         if (filtered.length === 0) {

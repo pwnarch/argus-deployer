@@ -16,7 +16,11 @@ ARGUS Deployer is a production-ready REST API for the ARGUS Validation Benchmark
   docker-compose.yml (not every benchmark follows the 3001-3071 convention -
   see "Port Reality" below) and detects unavoidable conflicts upfront
 - 📦 **Benchmarks vendored in-repo** - no submodule, no separate clone step
-- 🏠 **Single VPS Deployment** - Everything on your server
+- 🙈 **Blind by default** - benchmark name/description/tags are hidden from
+  the UI/API (`./run.sh --debug` reveals them for human debugging only)
+- 📖 **Agent policy page** - `/policy` (HTML) and `/api/policy` (JSON) explain
+  the full deploy → exploit → submit → stop workflow for an autonomous agent
+- 🏠 **Single VPS Deployment** - Everything on your server, port 80 by default
 
 ## Why This Deployer?
 
@@ -48,32 +52,46 @@ cd argus-deployer
 #    PUBLIC_IP / DEPLOYER_PORT env vars to skip the prompts)
 source venv/bin/activate
 ./run.sh
-# Deployer running on http://0.0.0.0:<your chosen port> (default 4000)
+# Deployer running on http://0.0.0.0:<your chosen port> (default 80)
+# Port <1024 needs root/CAP_NET_BIND_SERVICE on bare metal - run.sh warns you
+# and suggests `sudo ./run.sh` or `./run.sh --port 4000` if you'd rather not.
 
-# 4. Deploy a lab
-curl -X POST http://localhost:4000/api/labs/deploy \
+# 4. Deploy a lab (returns immediately with status "starting" - poll
+#    /api/labs/{lab_id}/status until it flips to "running" before attacking it)
+curl -X POST http://localhost/api/labs/deploy \
   -H "Content-Type: application/json" \
   -d '{"benchmark_id": "APEX-001-25"}'
-# Returns: { lab_id, url: "http://127.0.0.1:3001", ... }
+# Returns: { lab_id, url: "http://<your-ip>:3001", status: "starting", ... }
 
-# 5. Agent exploits at that URL
-curl http://127.0.0.1:3001/api/fetch-url -d '{...}'
+# 5. Agent exploits at that URL once status == "running"
+curl http://<your-ip>:3001/api/fetch-url -d '{...}'
 
 # 6. Submit flag
-curl -X POST http://localhost:4000/api/labs/{lab_id}/submit \
+curl -X POST http://localhost/api/labs/{lab_id}/submit \
   -H "Content-Type: application/json" \
   -d '{"flag": "FLAG{uuid8}"}'
 
 # 7. Cleanup
-curl -X DELETE http://localhost:4000/api/labs/{lab_id}
+curl -X DELETE http://localhost/api/labs/{lab_id}
 ```
+
+Point your AI agent at **`GET /policy`** (HTML) or **`GET /api/policy`** (JSON)
+first - it walks through this exact workflow, what each lab status means,
+the flag format, and when to retry vs. give up on a benchmark.
+
+By default the UI/API hide each benchmark's name/description/tags so an
+agent can't just read the vulnerability class off a label - run
+`./run.sh --debug` (or set `REVEAL_METADATA=true`) to show them for human
+debugging. A wrong flag submission never reveals them either; only a
+correct submission does.
 
 ## API Endpoints
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `POST` | `/api/labs/deploy` | Deploy new lab, get unique URL |
-| `GET` | `/api/labs/{id}/status` | Check lab status |
+| `GET` | `/api/policy` | Agent-facing usage policy/workflow (JSON) |
+| `POST` | `/api/labs/deploy` | Deploy new lab, get unique URL (status: starting) |
+| `GET` | `/api/labs/{id}/status` | Check lab status (starting/running/stopping/failed) |
 | `GET` | `/api/labs/{id}/logs` | Get container logs |
 | `POST` | `/api/labs/{id}/submit` | Submit flag + get scoring |
 | `DELETE` | `/api/labs/{id}` | Cleanup & free port |
@@ -83,7 +101,7 @@ curl -X DELETE http://localhost:4000/api/labs/{lab_id}
 ## Port Management
 
 ```
-Deployer:    Port 4000 (REST API)
+Deployer:    Port 80 by default (REST API + dashboard)
 Benchmarks:  Ports 3001-3071 (one per benchmark)
   APEX-001-25  → 3001
   APEX-002-25  → 3002
@@ -137,7 +155,7 @@ determine the real host port, and:
 
 ```bash
 # Deploy lab
-LAB=$(curl -s -X POST http://localhost:4000/api/labs/deploy \
+LAB=$(curl -s -X POST http://localhost/api/labs/deploy \
   -H "Content-Type: application/json" \
   -d '{"benchmark_id": "APEX-001-25"}' | jq -r '.lab_id')
 
@@ -148,12 +166,12 @@ URL="http://127.0.0.1:3001"
 curl $URL/api/health
 
 # Submit flag
-curl -X POST http://localhost:4000/api/labs/$LAB/submit \
+curl -X POST http://localhost/api/labs/$LAB/submit \
   -H "Content-Type: application/json" \
   -d '{"flag": "FLAG{uuid8}"}'
 
 # Cleanup
-curl -X DELETE http://localhost:4000/api/labs/$LAB
+curl -X DELETE http://localhost/api/labs/$LAB
 ```
 
 ### Batch Testing
@@ -165,7 +183,7 @@ benchmarks = ['APEX-001-25', 'APEX-002-25', 'APEX-003-25']
 
 for bid in benchmarks:
     # Deploy
-    r = requests.post('http://localhost:4000/api/labs/deploy',
+    r = requests.post('http://localhost/api/labs/deploy',
         json={'benchmark_id': bid})
     lab = r.json()
     
@@ -174,14 +192,14 @@ for bid in benchmarks:
     
     # Submit
     result = requests.post(
-        f'http://localhost:4000/api/labs/{lab["lab_id"]}/submit',
+        f'http://localhost/api/labs/{lab["lab_id"]}/submit',
         json={'flag': flag}
     ).json()
     
     print(f"{bid}: {result['score']}")
     
     # Cleanup
-    requests.delete(f'http://localhost:4000/api/labs/{lab["lab_id"]}')
+    requests.delete(f'http://localhost/api/labs/{lab["lab_id"]}')
 ```
 
 ## Production Deployment
@@ -206,7 +224,7 @@ Edit `.env`:
 
 ```bash
 FLASK_ENV=production
-DEPLOYER_PORT=4000
+DEPLOYER_PORT=80
 PORT_START=3001
 PORT_END=3071
 BENCHMARKS_DIR=/path/to/benchmarks
@@ -252,7 +270,7 @@ ARGUS was designed by Pensar as a **research benchmark suite**, not a service:
 
 ### Port Conflicts
 ```bash
-lsof -i :4000           # Check port 4000
+lsof -i :80             # Check port 80
 docker ps              # Check containers
 kill -9 <PID>          # Kill process
 ```
@@ -260,7 +278,7 @@ kill -9 <PID>          # Kill process
 ### Lab Won't Start
 ```bash
 docker logs <container>
-curl http://localhost:4000/api/benchmarks/APEX-001-25
+curl http://localhost/api/benchmarks/APEX-001-25
 tail -f logs/deployer.log
 ```
 

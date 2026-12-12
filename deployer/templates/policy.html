@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="policy-page">
+    <h2>Agent Usage Policy</h2>
+    <p class="hint">{{ policy.summary }}</p>
+
+    <div class="section">
+        <h3>Workflow</h3>
+        <ol class="policy-steps">
+            {% for step in policy.workflow %}
+            <li>
+                <h4>{{ step.title }}</h4>
+                {% if step.request %}<code class="policy-request">{{ step.request }}</code>{% endif %}
+                <p>{{ step.notes }}</p>
+            </li>
+            {% endfor %}
+        </ol>
+    </div>
+
+    <div class="section">
+        <h3>Endpoint Reference</h3>
+        <table>
+            <thead><tr><th>Endpoint</th><th>Purpose</th></tr></thead>
+            <tbody>
+                {% for endpoint, purpose in policy.endpoints_reference.items() %}
+                <tr><td><code>{{ endpoint }}</code></td><td>{{ purpose }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h3>UI vs API</h3>
+        <p>{{ policy.ui_vs_api }}</p>
+    </div>
+
+    <div class="section">
+        <h3>Constraints</h3>
+        <ul>
+            <li>Fixed number of benchmarks: <strong>{{ policy.constraints.fixed_lab_count }}</strong></li>
+            <li>One active lab slot per benchmark at a time</li>
+            <li>Benchmark names/tags/descriptions hidden by default: <strong>{{ policy.constraints.metadata_hidden_by_default }}</strong></li>
+            <li>Default lab timeout: <strong>{{ policy.constraints.default_timeout_seconds }}s</strong> (auto-stopped after this)</li>
+        </ul>
+    </div>
+
+    <p class="hint">
+        Prefer JSON? Fetch <code>GET /api/policy</code> for this exact same content, machine-readable.
+    </p>
+</div>
+{% endblock %}
