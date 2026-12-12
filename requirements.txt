@@ -1,7 +1,26 @@
+# ARGUS Deployer Requirements
+# Python 3.14 Compatible
+
+# Web Framework
 Flask==3.0.0
 Flask-CORS==4.0.0
+
+# Docker Integration
 docker==7.1.0
+
+# HTTP Client
 requests==2.31.0
-pydantic==2.10.0
+
+# Data Validation (Python 3.14 compatible)
+pydantic>=2.10.0
+pydantic-settings>=2.4.0
+
+# Environment Variables
 python-dotenv==1.0.0
+
+# WSGI Server
 gunicorn==23.0.0
+
+# Optional: testing
+pytest==8.0.0
+pytest-flask==1.3.0

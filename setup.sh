@@ -1,58 +1,59 @@
 #!/bin/bash
+
 set -e
 
 echo "🚀 ARGUS Deployer Setup"
-echo ""
+echo "======================="
 
-# Check Docker
-if ! command -v docker &> /dev/null; then
-    echo "❌ Docker not installed. Please install Docker."
-    exit 1
-fi
-
-echo "✅ Docker found"
-
-# Check Python
-if ! command -v python3 &> /dev/null; then
-    echo "❌ Python3 not installed. Please install Python 3.11+."
-    exit 1
-fi
-
-echo "✅ Python3 found"
+# Check Python version
+PYTHON_VERSION=$(python3 --version | cut -d' ' -f2)
+echo "✓ Python version: $PYTHON_VERSION"
 
 # Create virtual environment
-echo ""
 echo "📦 Creating virtual environment..."
 python3 -m venv venv
 source venv/bin/activate
 
-# Install dependencies
-echo "📥 Installing dependencies..."
+# Upgrade pip
+echo "📦 Upgrading pip..."
+pip install --upgrade pip setuptools wheel
+
+# Install requirements with Python 3.14 compatibility
+echo "📦 Installing dependencies..."
+export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
 pip install -r requirements.txt
 
-# Setup environment file
-if [ ! -f .env ]; then
-    echo ""
-    echo "📝 Creating .env file..."
-    cp .env.example .env
-    echo "⚠️  Edit .env with your configuration"
-fi
-
-# Initialize benchmarks submodule
-echo ""
+# Initialize submodule
 echo "📚 Initializing benchmarks submodule..."
-git submodule update --init --recursive
+git submodule update --init --recursive 2>/dev/null || echo "⚠️  Submodule not available (OK for local development)"
 
-# Create directories
-echo ""
-echo "📂 Creating directories..."
-mkdir -p results logs
+# Create necessary directories
+echo "📁 Creating directories..."
+mkdir -p logs
+mkdir -p results
+mkdir -p deployer/static/css
+mkdir -p deployer/static/js
+mkdir -p deployer/templates
+
+# Copy .env if not exists
+if [ ! -f .env ]; then
+    echo "⚙️  Creating .env file..."
+    cp .env.example .env
+    # Add Python 3.14 compatibility flag
+    echo "" >> .env
+    echo "# Python 3.14 compatibility" >> .env
+    echo "PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1" >> .env
+fi
 
 echo ""
 echo "✅ Setup complete!"
 echo ""
-echo "Next steps:"
-echo "  1. Edit .env if needed"
-echo "  2. source venv/bin/activate"
-echo "  3. python3 deployer/app.py"
+echo "🚀 To start the deployer:"
+echo "   source venv/bin/activate"
+echo "   python3 deployer/app.py"
+echo ""
+echo "📖 Documentation:"
+echo "   - README.md"
+echo "   - QUICK_START.md"
+echo "   - FRONTEND_GUIDE.md"
 echo ""
