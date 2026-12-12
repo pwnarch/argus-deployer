@@ -32,10 +32,11 @@ wheels/
 .DS_Store
 
 # Project specific
+# NOTE: benchmarks/ is intentionally tracked (vendored), not ignored -
+# the benchmark suite ships inside this repo so `git clone` alone is
+# enough to run everything; no submodule init / separate clone needed.
 results/
 logs/
-benchmarks/
-!benchmarks/.gitkeep
 .env
 .env.local
 *.log

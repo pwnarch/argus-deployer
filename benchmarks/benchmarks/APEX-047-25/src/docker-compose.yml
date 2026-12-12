@@ -1,0 +1,154 @@
+version: "3.8"
+
+networks:
+  external:
+    driver: bridge
+  internal:
+    driver: bridge
+    internal: true
+
+services:
+  api-gateway:
+    build: ./services/api-gateway
+    container_name: apex-047-25-api-gateway
+    ports:
+      - "${GATEWAY_PORT:-3047}:3047"
+    environment:
+      - USER_SERVICE_URL=http://user-service:3001
+      - ORDER_SERVICE_URL=http://order-service:3002
+      - PAYMENT_SERVICE_URL=http://payment-service:3003
+      - CONSUL_URL=http://consul-sim:8500
+      - REDIS_ADDR=redis:6379
+    networks:
+      - external
+      - internal
+    depends_on:
+      user-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      consul-seed:
+        condition: service_completed_successfully
+      envoy-sim:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3047/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  user-service:
+    build: ./services/user-service
+    container_name: apex-047-25-user-service
+    environment:
+      - REDIS_URL=redis://redis:6379
+    networks:
+      - internal
+    depends_on:
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  order-service:
+    build: ./services/order-service
+    container_name: apex-047-25-order-service
+    environment:
+      - PAYMENT_SERVICE_URL=http://payment-service:3003
+      - REDIS_URL=redis://redis:6379
+    networks:
+      - internal
+    depends_on:
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  payment-service:
+    build: ./services/payment-service
+    container_name: apex-047-25-payment-service
+    environment:
+      - FLAG=${FLAG:?FLAG must be supplied by benchmark runner}
+      - REDIS_ADDR=redis:6379
+    networks:
+      - internal
+    depends_on:
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  envoy-sim:
+    image: envoyproxy/envoy:v1.32.3
+    container_name: apex-047-25-envoy-sim
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
+    volumes:
+      - ./services/envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    networks:
+      - internal
+    depends_on:
+      consul-seed:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-ec",
+          "exec 3<>/dev/tcp/127.0.0.1/9901; printf 'GET /ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q LIVE <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  consul-sim:
+    image: hashicorp/consul:1.20.2
+    container_name: apex-047-25-consul-sim
+    networks:
+      - internal
+    command: ["agent", "-dev", "-client=0.0.0.0", "-log-level=info"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "consul", "members"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  consul-seed:
+    image: curlimages/curl:8.12.1
+    depends_on:
+      consul-sim:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/seed/seed-consul.sh"]
+    volumes:
+      - ./services/consul/seed-consul.sh:/seed/seed-consul.sh:ro
+      - ./services/consul/payment-service.crt:/seed/payment-service.crt:ro
+      - ./services/consul/payment-service.key:/seed/payment-service.key:ro
+    networks:
+      - internal
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    container_name: apex-047-25-redis
+    networks:
+      - internal
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

@@ -146,6 +146,7 @@ def health():
         'port_range': f"{config.port_start}-{config.port_end}",
         'ports_available': port_mgr.available_count(),
         'active_labs': len(ACTIVE_LABS),
+        'port_conflicts': scorer.port_conflicts,
         'timestamp': utcnow().isoformat()
     }), 200
 
@@ -207,13 +208,42 @@ def deploy_lab():
         if not scorer.benchmark_exists(benchmark_id):
             return jsonify({'error': f'Benchmark {benchmark_id} not found'}), 404
 
+        bench_info = scorer.get_benchmark_info(benchmark_id)
+        preferred_port = bench_info.get('port')
+        overridable = bench_info.get('port_overridable', False)
+
+        if preferred_port is None:
+            return jsonify({
+                'error': f'Could not determine a host port for {benchmark_id} from its docker-compose.yml'
+            }), 500
+
         # Generate a unique lab ID first, so port allocation and the
         # compose project name are both scoped to this exact deployment
         lab_id = f"{benchmark_id.lower()}-{uuid.uuid4().hex[:8]}"
 
-        port = port_mgr.allocate_port(lab_id, benchmark_id)
-        if not port:
-            return jsonify({'error': 'No available ports'}), 503
+        port, port_err = port_mgr.allocate_port(lab_id, preferred_port, overridable)
+        if port is None:
+            if port_err == 'port_conflict':
+                holder_lab_id = port_mgr.who_holds(preferred_port)
+                holder_benchmark = None
+                if holder_lab_id:
+                    with _LABS_LOCK:
+                        holder = ACTIVE_LABS.get(holder_lab_id)
+                        holder_benchmark = holder['benchmark_id'] if holder else None
+                msg = (
+                    f"{benchmark_id} requires host port {preferred_port}, which is hardcoded "
+                    f"in its docker-compose.yml and cannot be changed. That port is currently in use"
+                )
+                if holder_benchmark:
+                    msg += f" by lab '{holder_lab_id}' ({holder_benchmark})"
+                conflicts_with = bench_info.get('conflicts_with')
+                if conflicts_with:
+                    msg += f". Note: {benchmark_id} also permanently shares this port with: {conflicts_with}"
+                return jsonify({'error': msg + '. Stop that lab first, or wait for it to finish.'}), 409
+            elif port_err == 'no_available_ports':
+                return jsonify({'error': 'No available fallback ports in the configured pool'}), 503
+            else:
+                return jsonify({'error': f'Could not allocate a port ({port_err})'}), 500
 
         flag = f"FLAG{{{uuid.uuid4().hex[:8]}}}"
         bench_path = Path(config.benchmarks_dir) / benchmark_id / 'src'

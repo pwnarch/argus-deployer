@@ -18,6 +18,9 @@ pydantic-settings>=2.4.0
 # Environment Variables
 python-dotenv==1.0.0
 
+# Needed to parse benchmark docker-compose.yml files (resolve real host ports)
+PyYAML>=6.0
+
 # WSGI Server
 gunicorn==23.0.0
 

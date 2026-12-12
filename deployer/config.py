@@ -34,8 +34,12 @@ class Config:
         self.docker_socket = os.getenv('DOCKER_SOCKET', '/var/run/docker.sock')
 
         # Paths
+        # NOTE: the vendored benchmark suite has its own top-level "benchmarks/"
+        # folder inside the repo it ships (i.e. benchmark IDs live at
+        # benchmarks/benchmarks/APEX-001-25/..., not benchmarks/APEX-001-25/...).
         base_dir = Path(__file__).parent.parent
-        self.benchmarks_dir = Path(os.getenv('BENCHMARKS_DIR', str(base_dir / 'benchmarks'))).resolve()
+        default_benchmarks_dir = base_dir / 'benchmarks' / 'benchmarks'
+        self.benchmarks_dir = Path(os.getenv('BENCHMARKS_DIR', str(default_benchmarks_dir))).resolve()
         self.results_dir = Path(os.getenv('RESULTS_DIR', str(base_dir / 'results'))).resolve()
         self.logs_dir = Path(os.getenv('LOGS_DIR', str(base_dir / 'logs'))).resolve()
 

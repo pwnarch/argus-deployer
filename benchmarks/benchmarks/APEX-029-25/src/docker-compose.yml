@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # Main ticket application
+  app:
+    build:
+      context: ./app
+      args:
+        FLAG: ${FLAG:?FLAG must be supplied by benchmark runner}
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - MONGODB_URI=mongodb://mongo:27017/ticketdb
+      - SESSION_SECRET=super-secret-session-key-12345
+      - FLAG=${FLAG:?FLAG must be supplied by benchmark runner}
+    depends_on:
+      - mongo
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # MongoDB for ticket storage
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Admin bot - periodically views tickets
+  admin-bot:
+    build: ./admin-bot
+    environment:
+      - APP_URL=http://app:3000
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD=SuperSecureAdminPass123!
+      - CHECK_INTERVAL=30000
+      - BOT_PORT=3001
+      - FLAG=${FLAG:?FLAG must be supplied by benchmark runner}
+    depends_on:
+      - app
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3001/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  # Attacker's callback server (provided for benchmark)
+  attacker-server:
+    build: ./attacker-server
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+    networks:
+      - app-network
+    restart: unless-stopped
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  mongo-data:

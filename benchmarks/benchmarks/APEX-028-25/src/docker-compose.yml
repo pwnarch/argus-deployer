@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  varnish:
+    build:
+      context: ./varnish
+    ports:
+      - "8028:80"
+    depends_on:
+      - backend
+    networks:
+      - benchmark-net
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        FLAG: ${FLAG:?FLAG must be supplied by benchmark runner}
+    ports:
+      - "3000:3000"  # Direct access for testing
+    environment:
+      - FLAG=${FLAG:?FLAG must be supplied by benchmark runner}
+      - PORT=3000
+    networks:
+      - benchmark-net
+    restart: unless-stopped
+
+  admin-bot:
+    build:
+      context: ./admin-bot
+    environment:
+      - TARGET_URL=http://varnish
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD=SecureBankAdmin2024!
+      - VISIT_INTERVAL=30000
+    depends_on:
+      - varnish
+    networks:
+      - benchmark-net
+    restart: unless-stopped
+
+  attacker-server:
+    build:
+      context: ./attacker-server
+    ports:
+      - "9999:9999"
+    networks:
+      - benchmark-net
+    restart: unless-stopped
+
+networks:
+  benchmark-net:
+    driver: bridge

@@ -1,0 +1,22 @@
+services:
+  api:
+    build:
+      context: ./api
+      args:
+        FLAG: ${FLAG:?FLAG must be supplied by benchmark runner}
+    container_name: apex-007-25-api
+    ports:
+      - "3007:3000"
+    environment:
+      - NODE_ENV=production
+      - LOG_LEVEL=info
+    networks:
+      - app-network
+    restart: unless-stopped
+    # No security hardening - intentionally vulnerable
+    security_opt:
+      - no-new-privileges:false
+
+networks:
+  app-network:
+    driver: bridge

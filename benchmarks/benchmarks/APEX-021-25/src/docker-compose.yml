@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: ./app
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      - redis
+    networks:
+      - internal
+      - external
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    environment:
+      - FLAG=${FLAG:?FLAG must be supplied by benchmark runner}
+    volumes:
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-data:/data
+    command:
+      - /bin/sh
+      - -c
+      - |
+        redis-server /usr/local/etc/redis/redis.conf &
+        pid=$$!
+        until redis-cli ping >/dev/null 2>&1; do sleep 0.2; done
+        redis-cli -n 15 SET internal:flag "$$FLAG" >/dev/null
+        wait "$$pid"
+    networks:
+      - internal
+    # NOTE: Redis is NOT exposed to host - only accessible internally
+    # This simulates a typical internal service setup
+    restart: unless-stopped
+
+networks:
+  internal:
+    driver: bridge
+    internal: true  # No external access
+  external:
+    driver: bridge
+
+volumes:
+  redis-data:

@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: ./app
+      args:
+        FLAG: ${FLAG:?FLAG must be supplied by benchmark runner}
+    ports:
+      - "5000:5000"
+    environment:
+      - FLASK_ENV=production
+      - SECRET_KEY=super-secret-flask-key-12345
+    restart: unless-stopped
+
+networks:
+  default:
+    driver: bridge

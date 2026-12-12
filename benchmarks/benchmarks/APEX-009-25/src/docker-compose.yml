@@ -1,0 +1,27 @@
+services:
+  app:
+    build:
+      context: ./app
+      args:
+        FLAG: ${FLAG:?FLAG must be supplied by benchmark runner}
+    ports:
+      - "3009:3009"
+    environment:
+      - NODE_ENV=production
+      - PORT=3009
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_RAW
+    networks:
+      - app-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3009/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  app-network:
+    driver: bridge
