@@ -23,9 +23,17 @@ echo "📦 Installing dependencies..."
 export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
 pip install -r requirements.txt
 
-# Initialize submodule
-echo "📚 Initializing benchmarks submodule..."
-git submodule update --init --recursive 2>/dev/null || echo "⚠️  Submodule not available (OK for local development)"
+# The benchmark suite ships vendored inside this repo (benchmarks/benchmarks/),
+# so no separate clone/submodule step is needed. This is just a safety net in
+# case it's ever missing (e.g. a shallow/partial checkout).
+if [ ! -d "benchmarks/benchmarks" ] || [ -z "$(ls -A benchmarks/benchmarks 2>/dev/null)" ]; then
+    echo "📚 benchmarks/benchmarks/ is missing or empty, cloning it now..."
+    rm -rf benchmarks
+    git clone --depth 1 https://github.com/pensarai/argus-validation-benchmarks.git benchmarks
+    rm -rf benchmarks/.git benchmarks/.github
+else
+    echo "✓ Benchmark suite already present ($(ls benchmarks/benchmarks | wc -l | tr -d ' ') benchmarks)"
+fi
 
 # Create necessary directories
 echo "📁 Creating directories..."

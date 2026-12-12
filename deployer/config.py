@@ -57,16 +57,50 @@ class Config:
         self.reaper_interval = int(os.getenv('REAPER_INTERVAL', 30))
 
         # Only create directories we actually write to.
-        # NOTE: we deliberately do NOT auto-create benchmarks_dir -
-        # if it's missing, that almost always means the git submodule
-        # was never initialized, and we want that to be visible, not silently hidden.
         self.results_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
-        if not self.benchmarks_dir.exists():
-            logger.warning(
-                f"Benchmarks directory not found: {self.benchmarks_dir} "
-                f"(did you run 'git submodule update --init --recursive'?)"
+        if not self.benchmarks_dir.exists() or not any(self.benchmarks_dir.iterdir()):
+            self._auto_clone_benchmarks()
+
+    def _auto_clone_benchmarks(self):
+        """
+        Self-healing fallback: the benchmark suite is normally vendored directly
+        in this repo (benchmarks/benchmarks/), so this should rarely run. But if
+        someone does a partial/shallow checkout, or deletes the folder, don't
+        make them hunt down a clone command - just fetch it automatically.
+        """
+        import subprocess
+
+        repo_url = os.getenv(
+            'BENCHMARKS_REPO_URL',
+            'https://github.com/pensarai/argus-validation-benchmarks.git'
+        )
+        vendor_root = self.benchmarks_dir.parent  # .../benchmarks (the clone target)
+
+        logger.warning(
+            f"Benchmarks not found at {self.benchmarks_dir}; "
+            f"auto-cloning {repo_url} into {vendor_root} ..."
+        )
+        try:
+            if vendor_root.exists():
+                import shutil as _shutil
+                _shutil.rmtree(vendor_root)
+            subprocess.run(
+                ['git', 'clone', '--depth', '1', repo_url, str(vendor_root)],
+                check=True, capture_output=True, text=True, timeout=120
+            )
+            # Keep it as plain vendored files, not a nested git repo
+            nested_git = vendor_root / '.git'
+            if nested_git.exists():
+                import shutil as _shutil
+                _shutil.rmtree(nested_git)
+            logger.info(f"Benchmarks cloned successfully into {vendor_root}")
+        except Exception as e:
+            logger.error(
+                f"Automatic benchmark clone failed: {e}. "
+                f"You can clone it manually with:\n"
+                f"  git clone {repo_url} {vendor_root}"
             )
 
         # Keep uppercase aliases for backwards compatibility with any older code/snippets
