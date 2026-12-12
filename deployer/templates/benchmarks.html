@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="benchmarks-page">
+    <div class="header">
+        <h2>Benchmarks</h2>
+        <div class="header-controls">
+            <input type="text" id="searchBox" placeholder="Search by id, name or tag..." class="search-box">
+            <button class="btn btn-sm" onclick="refreshBenchmarks()">🔄 Refresh</button>
+        </div>
+    </div>
+
+    <p class="hint">
+        71 fixed benchmarks, one lab slot each. Click <strong>Start</strong> to deploy,
+        <strong>Stop</strong> to tear it down. Some benchmarks hardcode the same host port
+        in their docker-compose.yml and cannot run at the same time - those are flagged below.
+    </p>
+
+    <div class="benchmarks-grid" id="benchmarksGrid">
+        <p class="empty">Loading benchmarks...</p>
+    </div>
+</div>
+
+<script>
+    const STATUS_LABELS = {
+        starting: '🟡 Starting…',
+        running: '🟢 Running',
+        stopping: '🟠 Stopping…',
+        failed: '🔴 Failed'
+    };
+
+    let allBenchmarks = [];
+
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str ?? '';
+        return div.innerHTML;
+    }
+
+    function renderCard(b) {
+        const lab = b.active_lab;
+        const status = lab ? lab.status : null;
+        const statusLabel = status ? (STATUS_LABELS[status] || status) : '⚪ Not running';
+        const busy = status === 'starting' || status === 'stopping';
+
+        let actionButton;
+        if (!lab) {
+            actionButton = `<button class="btn btn-sm btn-primary" onclick="startLab('${b.id}')">▶ Start</button>`;
+        } else if (status === 'running') {
+            actionButton = `<button class="btn btn-sm btn-danger" onclick="stopLab('${lab.lab_id}')">■ Stop</button>`;
+        } else if (status === 'failed') {
+            actionButton = `
+                <button class="btn btn-sm btn-primary" onclick="startLab('${b.id}')">↻ Retry</button>
+                <button class="btn btn-sm btn-danger" onclick="stopLab('${lab.lab_id}')">✕ Dismiss</button>
+            `;
+        } else {
+            actionButton = `<button class="btn btn-sm" disabled>${busy ? '⏳ Please wait…' : ''}</button>`;
+        }
+
+        const urlRow = (lab && status === 'running' && lab.url)
+            ? `<p><strong>URL:</strong> <code>${escapeHtml(lab.url)}</code>
+                 <button class="btn btn-xs" onclick="copyToClipboard('${lab.url}')">📋</button></p>`
+            : '';
+
+        const errorRow = (lab && lab.error)
+            ? `<p class="error-text"><strong>Error:</strong> ${escapeHtml(lab.error)}</p>`
+            : '';
+
+        const conflictRow = (b.conflicts_with && b.conflicts_with.length)
+            ? `<p class="warn-text">⚠️ Shares port ${b.port} with: ${escapeHtml(b.conflicts_with.join(', '))}</p>`
+            : '';
+
+        return `
+            <div class="bench-card status-${status || 'idle'}" data-id="${escapeHtml(b.id)}" data-search="${escapeHtml((b.id + ' ' + b.name + ' ' + (b.tags||[]).join(' ')).toLowerCase())}">
+                <div class="bench-card-header">
+                    <h3>${escapeHtml(b.id)}</h3>
+                    <span class="badge-status">${statusLabel}</span>
+                </div>
+                <p class="bench-name">${escapeHtml(b.name)}</p>
+                <p class="bench-meta">
+                    Difficulty: ${b.difficulty ?? '-'} &middot; Port: ${b.port ?? '?'}${b.port_overridable ? ' (flexible)' : ''}
+                </p>
+                <p class="bench-tags">${(b.tags || []).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join(' ')}</p>
+                ${urlRow}
+                ${errorRow}
+                ${conflictRow}
+                <div class="bench-card-actions">
+                    ${actionButton}
+                </div>
+            </div>
+        `;
+    }
+
+    function render() {
+        const grid = document.getElementById('benchmarksGrid');
+        const query = (document.getElementById('searchBox').value || '').toLowerCase().trim();
+        const filtered = query
+            ? allBenchmarks.filter(b => (b.id + ' ' + b.name + ' ' + (b.tags || []).join(' ')).toLowerCase().includes(query))
+            : allBenchmarks;
+
+        if (filtered.length === 0) {
+            grid.innerHTML = '<p class="empty">No benchmarks match your search</p>';
+            return;
+        }
+        grid.innerHTML = filtered.map(renderCard).join('');
+    }
+
+    function refreshBenchmarks() {
+        fetch('/api/benchmarks')
+            .then(r => r.json())
+            .then(data => {
+                allBenchmarks = data.benchmarks || [];
+                render();
+            })
+            .catch(() => {});
+    }
+
+    function startLab(benchmarkId) {
+        fetch('/api/labs/deploy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({benchmark_id: benchmarkId})
+        })
+        .then(r => r.json().then(data => ({status: r.status, data})))
+        .then(({status, data}) => {
+            if (status === 202 || status === 201) {
+                refreshBenchmarks();
+            } else {
+                alert('❌ ' + (data.error || 'Deploy failed'));
+            }
+        })
+        .catch(e => alert('Error: ' + e.message));
+    }
+
+    function stopLab(labId) {
+        fetch(`/api/labs/${labId}`, {method: 'DELETE'})
+            .then(r => r.json())
+            .then(() => refreshBenchmarks())
+            .catch(e => alert('Error: ' + e.message));
+    }
+
+    function copyToClipboard(text) {
+        navigator.clipboard.writeText(text).then(() => alert('Copied: ' + text));
+    }
+
+    document.getElementById('searchBox').addEventListener('input', render);
+
+    refreshBenchmarks();
+    setInterval(refreshBenchmarks, 4000); // fast poll so starting/stopping states update quickly
+</script>
+{% endblock %}

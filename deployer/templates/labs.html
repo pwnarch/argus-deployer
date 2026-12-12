@@ -3,13 +3,26 @@
 {% block content %}
 <div class="labs-page">
     <h2>Active Labs</h2>
-    
+
     <div class="labs-grid" id="labsGrid">
         <p class="empty">No active labs</p>
     </div>
 </div>
 
 <script>
+    const STATUS_LABELS = {
+        starting: '🟡 Starting…',
+        running: '🟢 Running',
+        stopping: '🟠 Stopping…',
+        failed: '🔴 Failed'
+    };
+
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str ?? '';
+        return div.innerHTML;
+    }
+
     function loadLabs() {
         fetch('/api/labs')
             .then(r => r.json())
@@ -20,22 +33,27 @@
                     return;
                 }
 
-                grid.innerHTML = data.labs.map(lab => `
-                    <div class="lab-card">
-                        <h3>${lab.benchmark_id}</h3>
-                        <div class="lab-details">
-                            <p><strong>Lab ID:</strong> ${lab.lab_id}</p>
-                            <p><strong>URL:</strong> <code>${lab.url}</code></p>
-                            <p><strong>Port:</strong> ${lab.port}</p>
-                            <p><strong>Status:</strong> <span class="badge ${lab.status}">${lab.status}</span></p>
-                            <p><strong>Created:</strong> ${lab.created_at}</p>
+                grid.innerHTML = data.labs.map(lab => {
+                    const busy = lab.status === 'starting' || lab.status === 'stopping';
+                    const deleteLabel = lab.status === 'stopping' ? 'Stopping…' : '🗑️ Delete';
+                    return `
+                        <div class="lab-card">
+                            <h3>${escapeHtml(lab.benchmark_id)}</h3>
+                            <div class="lab-details">
+                                <p><strong>Lab ID:</strong> ${escapeHtml(lab.lab_id)}</p>
+                                <p><strong>URL:</strong> <code>${escapeHtml(lab.url)}</code></p>
+                                <p><strong>Port:</strong> ${lab.port}</p>
+                                <p><strong>Status:</strong> <span class="badge ${lab.status}">${STATUS_LABELS[lab.status] || lab.status}</span></p>
+                                ${lab.error ? `<p class="error-text"><strong>Error:</strong> ${escapeHtml(lab.error)}</p>` : ''}
+                                <p><strong>Elapsed:</strong> ${Math.round(lab.elapsed_seconds)}s</p>
+                            </div>
+                            <div class="lab-actions">
+                                <button class="btn btn-sm" onclick="copyToClipboard('${lab.url}')">📋 Copy URL</button>
+                                <button class="btn btn-sm btn-danger" ${busy ? 'disabled' : ''} onclick="deleteLab('${lab.lab_id}')">${deleteLabel}</button>
+                            </div>
                         </div>
-                        <div class="lab-actions">
-                            <button class="btn btn-sm" onclick="copyToClipboard('${lab.url}')">📋 Copy URL</button>
-                            <button class="btn btn-sm btn-danger" onclick="deleteLab('${lab.lab_id}')">🗑️ Delete</button>
-                        </div>
-                    </div>
-                `).join('');
+                    `;
+                }).join('');
             });
     }
 
@@ -45,21 +63,20 @@
     }
 
     function deleteLab(labId) {
-        if (!confirm('Delete this lab?')) return;
-        
+        if (!confirm('Stop this lab?')) return;
+
         fetch(`/api/labs/${labId}`, {method: 'DELETE'})
-            .then(r => r.json())
-            .then(data => {
-                if (data.status === 'cleaned') {
-                    alert('✅ Lab deleted');
+            .then(r => r.json().then(data => ({status: r.status, data})))
+            .then(({status, data}) => {
+                if (status === 202 || status === 200) {
                     loadLabs();
                 } else {
-                    alert('❌ Failed to delete lab');
+                    alert('❌ Failed to stop lab: ' + (data.error || 'unknown error'));
                 }
             });
     }
 
     loadLabs();
-    setInterval(loadLabs, 10000); // Refresh every 10 seconds
+    setInterval(loadLabs, 5000); // Refresh every 5 seconds so starting/stopping states update quickly
 </script>
 {% endblock %}

@@ -48,8 +48,13 @@ port_mgr = PortManager(config)
 scorer = Scorer(config)
 
 # Active labs tracking: lab_id -> lab info dict
+# status is one of: 'starting' | 'running' | 'stopping' | 'failed'
 ACTIVE_LABS = {}
 _LABS_LOCK = threading.Lock()
+
+# How long a 'failed' lab record sticks around (so the dashboard/agent can
+# see why it failed) before the reaper purges it automatically
+FAILED_RETENTION_SECONDS = 120
 
 # Public IP used to build lab URLs
 PUBLIC_IP = None
@@ -102,8 +107,33 @@ def get_lab_url(port):
 
 
 def get_json_body():
-    """Safely parse the JSON request body, returning {} instead of raising/None"""
-    return request.get_json(silent=True) or {}
+    """
+    Safely parse the JSON request body, returning {} instead of raising/None.
+
+    Flask's request.get_json() refuses to parse the body at all if the
+    Content-Type header isn't exactly "application/json" - a very common
+    gotcha for curl one-liners, older HTTP clients, or simple agent
+    scripts that just do requests.post(url, data=json.dumps(...)) without
+    setting headers. We fall back to parsing the raw body manually so a
+    missing/wrong Content-Type doesn't silently turn into "field required".
+    """
+    data = request.get_json(silent=True)
+    if data is not None:
+        return data
+
+    raw = request.get_data(cache=True, as_text=True)
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+    if request.form:
+        return request.form.to_dict()
+
+    return {}
 
 
 @app.before_request
@@ -146,9 +176,18 @@ def health():
         'port_range': f"{config.port_start}-{config.port_end}",
         'ports_available': port_mgr.available_count(),
         'active_labs': len(ACTIVE_LABS),
+        'active_labs_by_status': _count_by_status(),
         'port_conflicts': scorer.port_conflicts,
         'timestamp': utcnow().isoformat()
     }), 200
+
+
+def _count_by_status():
+    with _LABS_LOCK:
+        counts = {}
+        for info in ACTIVE_LABS.values():
+            counts[info['status']] = counts.get(info['status'], 0) + 1
+    return counts
 
 
 # ============================================================================
@@ -167,14 +206,33 @@ def labs_page():
     return render_template('labs.html')
 
 
+@app.route('/benchmarks', methods=['GET'])
+def benchmarks_page():
+    """Card grid of all 71 benchmarks with per-benchmark Start/Stop controls"""
+    return render_template('benchmarks.html')
+
+
 def _serialize_lab(lab_id, lab_info):
-    is_running = docker_mgr.is_container_running(lab_id)
+    """
+    Serialize a lab for API responses. `status` reflects OUR lifecycle
+    state machine (starting/running/stopping/failed), which is the source
+    of truth for what the deployer is currently doing - not just whether
+    a container happens to be up at this instant (container_running is
+    included separately as a secondary sanity-check signal).
+    """
+    container_running = None
+    if lab_info['status'] == 'running':
+        container_running = docker_mgr.is_container_running(lab_id)
+
     return {
         'lab_id': lab_id,
         'benchmark_id': lab_info['benchmark_id'],
         'port': lab_info['port'],
         'url': get_lab_url(lab_info['port']),
-        'status': 'running' if is_running else 'stopped',
+        'status': lab_info['status'],
+        'healthy': lab_info.get('healthy'),
+        'error': lab_info.get('error'),
+        'container_running': container_running,
         'created_at': lab_info['created_at'].isoformat(),
         'timeout_seconds': lab_info['timeout_seconds'],
         'elapsed_seconds': round((utcnow() - lab_info['created_at']).total_seconds(), 2)
@@ -267,11 +325,12 @@ def deploy_lab():
         flag = f"FLAG{{{uuid.uuid4().hex[:8]}}}"
         bench_path = Path(config.benchmarks_dir) / benchmark_id / 'src'
 
-        result = docker_mgr.start_lab(lab_id, benchmark_id, bench_path, port, flag, timeout)
-        if not result['success']:
-            port_mgr.release_port(lab_id)
-            return jsonify({'error': result['error']}), 500
-
+        # Register the lab as 'starting' immediately and kick the actual
+        # docker-compose build/up off to a background thread. Building a
+        # lab's image(s) can take anywhere from a few seconds to a couple
+        # of minutes, and we don't want the HTTP request (or the dashboard)
+        # blocked the whole time - the caller can poll /status to watch it
+        # transition from 'starting' -> 'running' (or 'failed').
         with _LABS_LOCK:
             ACTIVE_LABS[lab_id] = {
                 'benchmark_id': benchmark_id,
@@ -279,12 +338,21 @@ def deploy_lab():
                 'flag': flag,
                 'created_at': utcnow(),
                 'timeout_seconds': timeout,
-                'status': 'running',
+                'status': 'starting',
+                'healthy': False,
+                'error': None,
                 'bench_path': str(bench_path)
             }
 
+        threading.Thread(
+            target=_start_lab_worker,
+            args=(lab_id, benchmark_id, bench_path, port, flag, timeout),
+            daemon=True,
+            name=f"start-{lab_id}"
+        ).start()
+
         lab_url = get_lab_url(port)
-        logger.info(f"✅ Lab deployed: {lab_id} on port {port} -> {lab_url}")
+        logger.info(f"🚀 Lab starting: {lab_id} on port {port} -> {lab_url}")
 
         return jsonify({
             'lab_id': lab_id,
@@ -292,16 +360,53 @@ def deploy_lab():
             'url': lab_url,
             'port': port,
             'flag_env': f"FLAG={flag}",
-            'status': 'running',
-            'healthy': result.get('healthy', False),
+            'status': 'starting',
             'created_at': utcnow().isoformat()
-        }), 201
+        }), 202
 
     except Exception as e:
         logger.error(f"❌ Deploy error: {str(e)}", exc_info=True)
         if lab_id:
             port_mgr.release_port(lab_id)
+            with _LABS_LOCK:
+                ACTIVE_LABS.pop(lab_id, None)
         return jsonify({'error': str(e)}), 500
+
+
+def _start_lab_worker(lab_id, benchmark_id, bench_path, port, flag, timeout):
+    """Background worker that actually runs docker-compose and updates the lab's status"""
+    try:
+        result = docker_mgr.start_lab(lab_id, benchmark_id, bench_path, port, flag, timeout)
+    except Exception as e:
+        logger.error(f"Unhandled error starting {lab_id}: {e}", exc_info=True)
+        result = {'success': False, 'error': str(e)}
+
+    with _LABS_LOCK:
+        lab = ACTIVE_LABS.get(lab_id)
+        if lab is None:
+            # The lab was deleted/stopped while this was still starting up.
+            # If docker-compose actually succeeded after all, tear it back down.
+            if result.get('success'):
+                logger.warning(f"{lab_id} finished starting after being deleted; stopping it now")
+                threading.Thread(
+                    target=lambda: (docker_mgr.stop_lab(lab_id, bench_path), port_mgr.release_port(lab_id)),
+                    daemon=True
+                ).start()
+            return
+
+        if result.get('success'):
+            lab['status'] = 'running'
+            lab['healthy'] = result.get('healthy', False)
+            lab['error'] = None
+            logger.info(f"✅ Lab running: {lab_id} on port {lab['port']} (healthy={lab['healthy']})")
+        else:
+            lab['status'] = 'failed'
+            lab['error'] = result.get('error', 'unknown error')
+            lab['failed_at'] = utcnow()
+            logger.error(f"❌ Lab failed to start: {lab_id}: {lab['error']}")
+            # Free the port immediately so a retry (or a conflicting benchmark)
+            # isn't blocked by a lab that never actually came up.
+            port_mgr.release_port(lab_id)
 
 
 @app.route('/api/labs/<lab_id>/status', methods=['GET'])
@@ -381,34 +486,62 @@ def submit_flag(lab_id):
         return jsonify({'error': str(e)}), 500
 
 
-def _cleanup_lab(lab_id):
-    """Shared teardown logic used by the DELETE endpoint and the timeout reaper"""
+def _do_stop(lab_id):
+    """Background worker: actually tear down containers/network and free the port"""
     with _LABS_LOCK:
-        lab = ACTIVE_LABS.pop(lab_id, None)
-    if not lab:
-        return None
+        lab = ACTIVE_LABS.get(lab_id)
+        bench_path = Path(lab['bench_path']) if lab else None
 
-    docker_mgr.stop_lab(lab_id, Path(lab['bench_path']))
+    if bench_path is not None:
+        try:
+            docker_mgr.stop_lab(lab_id, bench_path)
+        except Exception as e:
+            logger.error(f"Error stopping {lab_id}: {e}", exc_info=True)
+
     port_mgr.release_port(lab_id)
+
+    with _LABS_LOCK:
+        ACTIVE_LABS.pop(lab_id, None)
     logger.info(f"🧹 Lab cleaned up: {lab_id}")
+
+
+def _cleanup_lab_sync(lab_id):
+    """
+    Synchronous full teardown, used by the reaper (which already runs in its
+    own background thread, so blocking there is fine). Marks the lab
+    'stopping' first so any concurrent status poll reflects reality.
+    """
+    with _LABS_LOCK:
+        lab = ACTIVE_LABS.get(lab_id)
+        if not lab:
+            return None
+        lab['status'] = 'stopping'
+    _do_stop(lab_id)
     return lab
 
 
 @app.route('/api/labs/<lab_id>', methods=['DELETE'])
 def delete_lab(lab_id):
-    """Delete/cleanup a lab"""
+    """Stop/cleanup a lab. Returns immediately with status='stopping'; the
+    actual docker-compose teardown happens in the background."""
     try:
         with _LABS_LOCK:
-            exists = lab_id in ACTIVE_LABS
-        if not exists:
-            return jsonify({'error': 'Lab not found'}), 404
+            lab = ACTIVE_LABS.get(lab_id)
+            if not lab:
+                return jsonify({'error': 'Lab not found'}), 404
 
-        lab = _cleanup_lab(lab_id)
+            already_stopping = lab['status'] == 'stopping'
+            port = lab['port']
+            lab['status'] = 'stopping'
+
+        if not already_stopping:
+            threading.Thread(target=_do_stop, args=(lab_id,), daemon=True, name=f"stop-{lab_id}").start()
+
         return jsonify({
-            'status': 'cleaned',
+            'status': 'stopping',
             'lab_id': lab_id,
-            'port_freed': lab['port'] if lab else None
-        }), 200
+            'port': port
+        }), 202
 
     except Exception as e:
         logger.error(f"❌ Delete error: {str(e)}", exc_info=True)
@@ -421,11 +554,46 @@ def delete_lab(lab_id):
 
 @app.route('/api/benchmarks', methods=['GET'])
 def get_benchmarks():
-    """List all benchmarks. Add ?refresh=1 to force a filesystem rescan."""
+    """
+    List all benchmarks, each annotated with its current active lab (if any),
+    so a fixed-size card grid can show the right Start/Stop state per
+    benchmark without a separate lookup. Add ?refresh=1 to force a
+    filesystem rescan of benchmark.json/docker-compose.yml files.
+    """
     if request.args.get('refresh'):
         scorer.load_all_benchmarks()
     benchmarks = scorer.list_benchmarks()
-    return jsonify({'total': len(benchmarks), 'benchmarks': benchmarks}), 200
+
+    with _LABS_LOCK:
+        # One "slot" per benchmark for display purposes: if more than one
+        # lab exists for the same benchmark_id (e.g. a failed attempt still
+        # pending cleanup alongside a fresh retry), prefer the most recent.
+        latest_by_benchmark = {}
+        for lab_id, info in ACTIVE_LABS.items():
+            bid = info['benchmark_id']
+            current = latest_by_benchmark.get(bid)
+            if current is None or info['created_at'] > ACTIVE_LABS[current]['created_at']:
+                latest_by_benchmark[bid] = lab_id
+
+        enriched = []
+        for b in benchmarks:
+            b = dict(b)
+            lab_id = latest_by_benchmark.get(b['id'])
+            if lab_id:
+                info = ACTIVE_LABS[lab_id]
+                b['active_lab'] = {
+                    'lab_id': lab_id,
+                    'status': info['status'],
+                    'url': get_lab_url(info['port']),
+                    'healthy': info.get('healthy'),
+                    'error': info.get('error'),
+                    'elapsed_seconds': round((utcnow() - info['created_at']).total_seconds(), 2)
+                }
+            else:
+                b['active_lab'] = None
+            enriched.append(b)
+
+    return jsonify({'total': len(enriched), 'benchmarks': enriched}), 200
 
 
 @app.route('/api/metrics', methods=['GET'])
@@ -482,7 +650,12 @@ def _save_result(result):
 # ============================================================================
 
 def _reaper_loop():
-    """Periodically clean up labs that have exceeded their timeout_seconds"""
+    """
+    Periodically:
+      - tear down labs ('starting' or 'running') that exceeded timeout_seconds
+      - purge stale 'failed' lab records after FAILED_RETENTION_SECONDS
+    Labs already 'stopping' are left alone (a worker is already handling them).
+    """
     interval = getattr(config, 'reaper_interval', 30)
     while True:
         time.sleep(interval)
@@ -491,11 +664,24 @@ def _reaper_loop():
             with _LABS_LOCK:
                 expired = [
                     lab_id for lab_id, info in ACTIVE_LABS.items()
-                    if (now - info['created_at']).total_seconds() > info['timeout_seconds']
+                    if info['status'] in ('starting', 'running')
+                    and (now - info['created_at']).total_seconds() > info['timeout_seconds']
                 ]
+                stale_failed = [
+                    lab_id for lab_id, info in ACTIVE_LABS.items()
+                    if info['status'] == 'failed'
+                    and (now - info.get('failed_at', info['created_at'])).total_seconds() > FAILED_RETENTION_SECONDS
+                ]
+
             for lab_id in expired:
                 logger.info(f"⏰ Lab {lab_id} exceeded its timeout, cleaning up")
-                _cleanup_lab(lab_id)
+                _cleanup_lab_sync(lab_id)
+
+            if stale_failed:
+                with _LABS_LOCK:
+                    for lab_id in stale_failed:
+                        ACTIVE_LABS.pop(lab_id, None)
+                        logger.info(f"🧹 Purged stale failed lab record: {lab_id}")
         except Exception as e:
             logger.error(f"Reaper loop error: {e}", exc_info=True)
 

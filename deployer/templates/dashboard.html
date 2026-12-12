@@ -76,6 +76,13 @@
 </div>
 
 <script>
+    const STATUS_LABELS = {
+        starting: '🟡 Starting…',
+        running: '🟢 Running',
+        stopping: '🟠 Stopping…',
+        failed: '🔴 Failed'
+    };
+
     function escapeHtml(str) {
         const div = document.createElement('div');
         div.textContent = str ?? '';
@@ -97,12 +104,13 @@
                 <div class="lab-details">
                     <p><strong>Lab ID:</strong> ${escapeHtml(lab.lab_id)}</p>
                     <p><strong>URL:</strong> <code>${escapeHtml(lab.url)}</code></p>
-                    <p><strong>Status:</strong> <span class="badge ${lab.status}">${escapeHtml(lab.status)}</span></p>
+                    <p><strong>Status:</strong> <span class="badge ${lab.status}">${STATUS_LABELS[lab.status] || escapeHtml(lab.status)}</span></p>
+                    ${lab.error ? `<p class="error-text"><strong>Error:</strong> ${escapeHtml(lab.error)}</p>` : ''}
                     <p><strong>Elapsed:</strong> ${Math.round(lab.elapsed_seconds)}s</p>
                 </div>
                 <div class="lab-actions">
                     <button class="btn btn-sm" onclick="copyToClipboard('${lab.url}')">📋 Copy URL</button>
-                    <button class="btn btn-sm btn-danger" onclick="deleteLabFromDashboard('${lab.lab_id}')">🗑️ Delete</button>
+                    <button class="btn btn-sm btn-danger" ${lab.status === 'stopping' ? 'disabled' : ''} onclick="deleteLabFromDashboard('${lab.lab_id}')">🗑️ ${lab.status === 'stopping' ? 'Stopping…' : 'Delete'}</button>
                 </div>
             </div>
         `).join('');
@@ -188,10 +196,10 @@
                 timeout_seconds: timeout
             })
         })
-        .then(r => r.json())
-        .then(data => {
-            if (data.url) {
-                alert(`✅ Lab deployed!\n\nURL: ${data.url}\nLab ID: ${data.lab_id}`);
+        .then(r => r.json().then(data => ({status: r.status, data})))
+        .then(({status, data}) => {
+            if (status === 202 || status === 201) {
+                alert(`🚀 Lab starting!\n\nURL (will be live shortly): ${data.url}\nLab ID: ${data.lab_id}`);
                 closeDeployModal();
                 loadDashboard();
             } else {
@@ -202,14 +210,20 @@
     }
 
     function deleteLabFromDashboard(labId) {
-        if (!confirm('Delete this lab?')) return;
+        if (!confirm('Stop this lab?')) return;
         fetch(`/api/labs/${labId}`, {method: 'DELETE'})
-            .then(r => r.json())
-            .then(() => loadDashboard())
+            .then(r => r.json().then(data => ({status: r.status, data})))
+            .then(({status, data}) => {
+                if (status === 202 || status === 200) {
+                    loadDashboard();
+                } else {
+                    alert('❌ Failed to stop lab: ' + (data.error || 'unknown error'));
+                }
+            })
             .catch(e => alert('Error: ' + e.message));
     }
 
     loadDashboard();
-    setInterval(loadDashboard, 15000); // Refresh every 15 seconds
+    setInterval(loadDashboard, 8000); // Refresh every 8 seconds so starting/stopping states update quickly
 </script>
 {% endblock %}
