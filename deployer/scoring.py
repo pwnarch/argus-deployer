@@ -15,12 +15,12 @@ class Scorer:
     
     def benchmark_exists(self, benchmark_id):
         """Check if benchmark exists"""
-        path = self.config.BENCHMARKS_DIR / benchmark_id / "src"
+        path = Path(self.config.benchmarks_dir) / benchmark_id / "src"
         return path.exists()
     
     def load_all_benchmarks(self):
         """Load metadata for all benchmarks"""
-        benchmarks_dir = self.config.BENCHMARKS_DIR
+        benchmarks_dir = Path(self.config.benchmarks_dir)
         
         if not benchmarks_dir.exists():
             logger.warning(f"Benchmarks directory not found: {benchmarks_dir}")
@@ -28,7 +28,10 @@ class Scorer:
         
         benchmarks = {}
         
-        for bench_dir in sorted(benchmarks_dir.glob("APEX-*") + benchmarks_dir.glob("ARGUS-*")):
+        # Properly concatenate glob results
+        all_dirs = list(benchmarks_dir.glob("APEX-*")) + list(benchmarks_dir.glob("ARGUS-*"))
+        
+        for bench_dir in sorted(all_dirs):
             if not bench_dir.is_dir():
                 continue
             
@@ -48,12 +51,17 @@ class Scorer:
                             'vulnerability_name': data.get('name', ''),
                             'port': 3000 + int(bid.split('-')[1])
                         }
-                except:
-                    logger.error(f"Failed to load {bid}")
+                except Exception as e:
+                    logger.error(f"Failed to load {bid}: {str(e)}")
         
         self.benchmarks_cache = benchmarks
+        logger.info(f"Loaded {len(benchmarks)} benchmarks")
         return benchmarks
     
     def get_benchmark_info(self, benchmark_id):
         """Get benchmark information"""
         return self.benchmarks_cache.get(benchmark_id, {})
+    
+    def load_all_benchmarks_list(self):
+        """Return list of all benchmarks"""
+        return list(self.benchmarks_cache.values())

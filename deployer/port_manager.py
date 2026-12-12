@@ -8,10 +8,12 @@ class PortManager:
     
     def __init__(self, config):
         self.config = config
-        self.start = config.PORT_START  # 3001
-        self.end = config.PORT_END      # 3071
+        # Support both uppercase and lowercase config attributes
+        self.start = getattr(config, 'port_start', getattr(config, 'PORT_START', 3001))
+        self.end = getattr(config, 'port_end', getattr(config, 'PORT_END', 3071))
         self.allocated = {}  # benchmark_id -> port mapping
         self.available = set(range(self.start, self.end + 1))
+        logger.info(f"Port manager initialized: {self.start}-{self.end}")
     
     def allocate_port(self, benchmark_id):
         """
@@ -29,8 +31,8 @@ class PortManager:
                 self.allocated[benchmark_id] = predicted_port
                 logger.info(f"Allocated port {predicted_port} for {benchmark_id}")
                 return predicted_port
-        except:
-            pass
+        except Exception as e:
+            logger.warning(f"Could not use predicted port for {benchmark_id}: {e}")
         
         # Fall back to first available port
         if not self.available:
@@ -43,10 +45,14 @@ class PortManager:
         logger.info(f"Allocated port {port} for {benchmark_id} (fallback)")
         return port
     
-    def release_port(self, port):
+    def release_port(self, benchmark_id):
         """Release a port back to the pool"""
-        self.available.add(port)
-        logger.info(f"Released port {port}")
+        if benchmark_id in self.allocated:
+            port = self.allocated.pop(benchmark_id)
+            self.available.add(port)
+            logger.info(f"Released port {port} for {benchmark_id}")
+        else:
+            logger.warning(f"Port not found for {benchmark_id}")
     
     def available_count(self):
         """Get count of available ports"""
