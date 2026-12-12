@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+  deployer:
+    build: .
+    container_name: argus-deployer
+    ports:
+      - "4000:4000"
+    environment:
+      - FLASK_ENV=production
+      - FLASK_DEBUG=False
+      - DEPLOYER_HOST=0.0.0.0
+      - DEPLOYER_PORT=4000
+      - LOG_LEVEL=INFO
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./benchmarks:/app/benchmarks
+      - ./results:/app/results
+      - ./logs:/app/logs
+    networks:
+      - argus-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+networks:
+  argus-network:
+    driver: bridge

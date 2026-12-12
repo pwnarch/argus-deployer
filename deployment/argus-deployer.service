@@ -1,0 +1,32 @@
+[Unit]
+Description=ARGUS Deployer - Benchmark Orchestration API
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=app
+Group=app
+WorkingDirectory=/home/app/argus-deployer
+
+# Virtual environment Python
+Environment="PATH=/home/app/argus-deployer/venv/bin"
+Environment="FLASK_ENV=production"
+Environment="DEPLOYER_PORT=4000"
+Environment="LOG_LEVEL=INFO"
+
+ExecStart=/home/app/argus-deployer/venv/bin/python3 /home/app/argus-deployer/deployer/app.py
+
+# Restart policy
+Restart=always
+RestartSec=10
+StartLimitInterval=60s
+StartLimitBurst=3
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=argus-deployer
+
+[Install]
+WantedBy=multi-user.target
