@@ -3,7 +3,7 @@ ARGUS Deployer - REST API for ARGUS Validation Benchmarks
 Handles lab deployment, teardown, flag validation, and metrics collection
 """
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
 import os
 import json
@@ -29,7 +29,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Initialize Flask app
-app = Flask(__name__)
+app = Flask(__name__, template_folder='templates', static_folder='static', static_url_path='/static')
 CORS(app)
 
 # Load configuration
@@ -95,6 +95,38 @@ def list_benchmarks():
 # ============================================================================
 # LAB DEPLOYMENT ENDPOINTS
 # ============================================================================
+
+
+
+# ============================================================================
+# FRONTEND ROUTES (HTML Dashboard)
+# ============================================================================
+
+@app.route('/', methods=['GET'])
+def index():
+    """Main dashboard"""
+    return render_template('dashboard.html')
+
+@app.route('/labs', methods=['GET'])
+def labs_page():
+    """Labs management page"""
+    return render_template('labs.html')
+
+@app.route('/api/labs', methods=['GET'])
+def get_active_labs():
+    """Get list of active labs (for frontend)"""
+    labs_data = []
+    for lab_id, lab_info in ACTIVE_LABS.items():
+        labs_data.append({
+            'lab_id': lab_id,
+            'benchmark_id': lab_info['benchmark_id'],
+            'port': lab_info['port'],
+            'url': f"http://127.0.0.1:{lab_info['port']}",
+            'status': 'running' if docker_mgr.is_container_running(lab_id) else 'stopped',
+            'created_at': lab_info['created_at'].isoformat()
+        })
+    return jsonify({'labs': labs_data}), 200
+
 
 @app.route('/api/labs/deploy', methods=['POST'])
 def deploy_lab():

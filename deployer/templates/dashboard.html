@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="dashboard">
+    <div class="header">
+        <h2>Dashboard</h2>
+        <button class="btn btn-primary" onclick="showDeployModal()">🚀 Deploy Lab</button>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <h3>Active Labs</h3>
+            <p class="stat-value" id="activeLabs">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Total Benchmarks</h3>
+            <p class="stat-value" id="totalBenchmarks">71</p>
+        </div>
+        <div class="stat-card">
+            <h3>Success Rate</h3>
+            <p class="stat-value" id="successRate">0%</p>
+        </div>
+        <div class="stat-card">
+            <h3>Avg Time</h3>
+            <p class="stat-value" id="avgTime">0s</p>
+        </div>
+    </div>
+
+    <div class="section">
+        <h3>Active Labs</h3>
+        <div class="labs-list" id="labsList">
+            <p class="empty">No active labs</p>
+        </div>
+    </div>
+
+    <div class="section">
+        <h3>Recent Metrics</h3>
+        <div class="metrics-table">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Benchmark</th>
+                        <th>Status</th>
+                        <th>Time (s)</th>
+                        <th>Score</th>
+                        <th>Accuracy</th>
+                    </tr>
+                </thead>
+                <tbody id="metricsTable">
+                    <tr><td colspan="5" class="empty">No metrics yet</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Deploy Modal -->
+<div class="modal" id="deployModal">
+    <div class="modal-content">
+        <span class="close" onclick="closeDeployModal()">&times;</span>
+        <h2>Deploy New Lab</h2>
+        <form onsubmit="deployLab(event)">
+            <div class="form-group">
+                <label for="benchmarkSelect">Benchmark:</label>
+                <select id="benchmarkSelect" required>
+                    <option value="">Select a benchmark...</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="timeoutInput">Timeout (seconds):</label>
+                <input type="number" id="timeoutInput" value="300" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Deploy</button>
+        </form>
+    </div>
+</div>
+
+<script>
+    // Load dashboard data
+    function loadDashboard() {
+        // Load metrics
+        fetch('/api/metrics')
+            .then(r => r.json())
+            .then(data => {
+                document.getElementById('activeLabs').textContent = data.benchmarks_run || 0;
+                document.getElementById('totalBenchmarks').textContent = data.total_benchmarks_available || 71;
+                document.getElementById('successRate').textContent = 
+                    (data.success_rate * 100).toFixed(1) + '%';
+                document.getElementById('avgTime').textContent = 
+                    Math.round(data.average_time_to_flag || 0) + 's';
+            });
+
+        // Load benchmarks
+        fetch('/api/benchmarks')
+            .then(r => r.json())
+            .then(data => {
+                const select = document.getElementById('benchmarkSelect');
+                select.innerHTML = '<option value="">Select a benchmark...</option>';
+                data.benchmarks.forEach(b => {
+                    const opt = document.createElement('option');
+                    opt.value = b.id;
+                    opt.textContent = `${b.id} - ${b.name}`;
+                    select.appendChild(opt);
+                });
+            });
+    }
+
+    function showDeployModal() {
+        document.getElementById('deployModal').style.display = 'block';
+    }
+
+    function closeDeployModal() {
+        document.getElementById('deployModal').style.display = 'none';
+    }
+
+    function deployLab(event) {
+        event.preventDefault();
+        const benchmarkId = document.getElementById('benchmarkSelect').value;
+        const timeout = parseInt(document.getElementById('timeoutInput').value);
+
+        fetch('/api/labs/deploy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                benchmark_id: benchmarkId,
+                timeout_seconds: timeout
+            })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.url) {
+                alert(`✅ Lab deployed! URL: ${data.url}`);
+                closeDeployModal();
+                loadDashboard();
+            } else {
+                alert('❌ Deploy failed: ' + (data.error || 'Unknown error'));
+            }
+        })
+        .catch(e => alert('Error: ' + e.message));
+    }
+
+    // Load on page load
+    loadDashboard();
+    setInterval(loadDashboard, 30000); // Refresh every 30 seconds
+</script>
+{% endblock %}

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ARGUS Deployer - Benchmark Orchestration</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1 class="logo">🎯 ARGUS Deployer</h1>
+            <ul class="nav-menu">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/labs" class="nav-link">Labs</a></li>
+                <li><a href="/benchmarks" class="nav-link">Benchmarks</a></li>
+                <li><a href="/metrics" class="nav-link">Metrics</a></li>
+                <li><a href="/api" class="nav-link">API Docs</a></li>
+            </ul>
+            <div class="health-indicator" id="healthIndicator">
+                <span class="status-dot"></span>
+                <span class="status-text">Checking...</span>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        <p>&copy; 2026 ARGUS Deployer | <a href="https://github.com/pwnarch/argus-deployer">GitHub</a> | Autonomous Pentesting Benchmarks</p>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/api.js') }}"></script>
+    <script>
+        // Check health on page load
+        checkHealth();
+        setInterval(checkHealth, 30000); // Every 30 seconds
+    </script>
+</body>
+</html>

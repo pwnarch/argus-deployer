@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="labs-page">
+    <h2>Active Labs</h2>
+    
+    <div class="labs-grid" id="labsGrid">
+        <p class="empty">No active labs</p>
+    </div>
+</div>
+
+<script>
+    function loadLabs() {
+        fetch('/api/labs')
+            .then(r => r.json())
+            .then(data => {
+                const grid = document.getElementById('labsGrid');
+                if (!data.labs || data.labs.length === 0) {
+                    grid.innerHTML = '<p class="empty">No active labs</p>';
+                    return;
+                }
+
+                grid.innerHTML = data.labs.map(lab => `
+                    <div class="lab-card">
+                        <h3>${lab.benchmark_id}</h3>
+                        <div class="lab-details">
+                            <p><strong>Lab ID:</strong> ${lab.lab_id}</p>
+                            <p><strong>URL:</strong> <code>${lab.url}</code></p>
+                            <p><strong>Port:</strong> ${lab.port}</p>
+                            <p><strong>Status:</strong> <span class="badge ${lab.status}">${lab.status}</span></p>
+                            <p><strong>Created:</strong> ${lab.created_at}</p>
+                        </div>
+                        <div class="lab-actions">
+                            <button class="btn btn-sm" onclick="copyToClipboard('${lab.url}')">📋 Copy URL</button>
+                            <button class="btn btn-sm btn-danger" onclick="deleteLab('${lab.lab_id}')">🗑️ Delete</button>
+                        </div>
+                    </div>
+                `).join('');
+            });
+    }
+
+    function copyToClipboard(text) {
+        navigator.clipboard.writeText(text);
+        alert('Copied to clipboard!');
+    }
+
+    function deleteLab(labId) {
+        if (!confirm('Delete this lab?')) return;
+        
+        fetch(`/api/labs/${labId}`, {method: 'DELETE'})
+            .then(r => r.json())
+            .then(data => {
+                if (data.status === 'cleaned') {
+                    alert('✅ Lab deleted');
+                    loadLabs();
+                } else {
+                    alert('❌ Failed to delete lab');
+                }
+            });
+    }
+
+    loadLabs();
+    setInterval(loadLabs, 10000); // Refresh every 10 seconds
+</script>
+{% endblock %}
