@@ -68,5 +68,9 @@ echo "Press Ctrl+C to stop"
 echo "════════════════════════════════════════════════════════════════════════"
 echo ""
 
-# Run the app
-python3 deployer/app.py
+# Run the app as a module from the parent directory
+cd "$(dirname "$0")"
+export PYTHONPATH="${PYTHONPATH}:$(pwd)"
+
+# Run using python -m to execute as module
+python3 -m deployer.app
