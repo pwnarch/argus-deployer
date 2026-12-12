@@ -17,7 +17,7 @@ install:
 	./venv/bin/pip install -r requirements.txt
 
 run:
-	python3 deployer/app.py
+	python3 -m deployer
 
 test:
 	python3 -m pytest tests/ -v

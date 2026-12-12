@@ -76,33 +76,95 @@
 </div>
 
 <script>
-    // Load dashboard data
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str ?? '';
+        return div.innerHTML;
+    }
+
+    function renderLabs(labs) {
+        const list = document.getElementById('labsList');
+        document.getElementById('activeLabs').textContent = labs.length;
+
+        if (!labs || labs.length === 0) {
+            list.innerHTML = '<p class="empty">No active labs</p>';
+            return;
+        }
+
+        list.innerHTML = labs.map(lab => `
+            <div class="lab-card">
+                <h3>${escapeHtml(lab.benchmark_id)}</h3>
+                <div class="lab-details">
+                    <p><strong>Lab ID:</strong> ${escapeHtml(lab.lab_id)}</p>
+                    <p><strong>URL:</strong> <code>${escapeHtml(lab.url)}</code></p>
+                    <p><strong>Status:</strong> <span class="badge ${lab.status}">${escapeHtml(lab.status)}</span></p>
+                    <p><strong>Elapsed:</strong> ${Math.round(lab.elapsed_seconds)}s</p>
+                </div>
+                <div class="lab-actions">
+                    <button class="btn btn-sm" onclick="copyToClipboard('${lab.url}')">📋 Copy URL</button>
+                    <button class="btn btn-sm btn-danger" onclick="deleteLabFromDashboard('${lab.lab_id}')">🗑️ Delete</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function renderMetrics(results) {
+        const tbody = document.getElementById('metricsTable');
+        if (!results || results.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="empty">No metrics yet</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = results.map(r => {
+            const status = r.flag_valid ? 'Success' : 'Failed';
+            const time = r.metrics ? r.metrics.time_to_flag_seconds : '-';
+            const score = r.metrics ? r.metrics.score : 0;
+            const accuracy = r.metrics ? Math.round((r.metrics.accuracy || 0) * 100) + '%' : '-';
+            return `
+                <tr>
+                    <td>${escapeHtml(r.benchmark_id)}</td>
+                    <td>${status}</td>
+                    <td>${time}</td>
+                    <td>${score}</td>
+                    <td>${accuracy}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
     function loadDashboard() {
-        // Load metrics
         fetch('/api/metrics')
             .then(r => r.json())
             .then(data => {
-                document.getElementById('activeLabs').textContent = data.benchmarks_run || 0;
                 document.getElementById('totalBenchmarks').textContent = data.total_benchmarks_available || 71;
-                document.getElementById('successRate').textContent = 
-                    (data.success_rate * 100).toFixed(1) + '%';
-                document.getElementById('avgTime').textContent = 
+                document.getElementById('successRate').textContent =
+                    ((data.success_rate || 0) * 100).toFixed(1) + '%';
+                document.getElementById('avgTime').textContent =
                     Math.round(data.average_time_to_flag || 0) + 's';
-            });
+                renderMetrics(data.recent_results || []);
+            })
+            .catch(() => {});
 
-        // Load benchmarks
+        fetch('/api/labs')
+            .then(r => r.json())
+            .then(data => renderLabs(data.labs || []))
+            .catch(() => {});
+
         fetch('/api/benchmarks')
             .then(r => r.json())
             .then(data => {
                 const select = document.getElementById('benchmarkSelect');
+                const current = select.value;
                 select.innerHTML = '<option value="">Select a benchmark...</option>';
-                data.benchmarks.forEach(b => {
+                (data.benchmarks || []).forEach(b => {
                     const opt = document.createElement('option');
                     opt.value = b.id;
                     opt.textContent = `${b.id} - ${b.name}`;
                     select.appendChild(opt);
                 });
-            });
+                if (current) select.value = current;
+            })
+            .catch(() => {});
     }
 
     function showDeployModal() {
@@ -116,7 +178,7 @@
     function deployLab(event) {
         event.preventDefault();
         const benchmarkId = document.getElementById('benchmarkSelect').value;
-        const timeout = parseInt(document.getElementById('timeoutInput').value);
+        const timeout = parseInt(document.getElementById('timeoutInput').value, 10);
 
         fetch('/api/labs/deploy', {
             method: 'POST',
@@ -129,7 +191,7 @@
         .then(r => r.json())
         .then(data => {
             if (data.url) {
-                alert(`✅ Lab deployed! URL: ${data.url}`);
+                alert(`✅ Lab deployed!\n\nURL: ${data.url}\nLab ID: ${data.lab_id}`);
                 closeDeployModal();
                 loadDashboard();
             } else {
@@ -139,8 +201,15 @@
         .catch(e => alert('Error: ' + e.message));
     }
 
-    // Load on page load
+    function deleteLabFromDashboard(labId) {
+        if (!confirm('Delete this lab?')) return;
+        fetch(`/api/labs/${labId}`, {method: 'DELETE'})
+            .then(r => r.json())
+            .then(() => loadDashboard())
+            .catch(e => alert('Error: ' + e.message));
+    }
+
     loadDashboard();
-    setInterval(loadDashboard, 30000); // Refresh every 30 seconds
+    setInterval(loadDashboard, 15000); // Refresh every 15 seconds
 </script>
 {% endblock %}

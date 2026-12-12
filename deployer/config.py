@@ -1,47 +1,71 @@
 """Configuration for ARGUS Deployer"""
 import os
+import logging
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+    # Load .env from the project root (one level up from this file's package)
+    _ENV_PATH = Path(__file__).parent.parent / '.env'
+    load_dotenv(dotenv_path=_ENV_PATH, override=False)
+except ImportError:
+    # python-dotenv not installed; rely on already-exported environment variables
+    pass
+
+logger = logging.getLogger(__name__)
+
+
 class Config:
-    """Central configuration"""
-    
+    """Central configuration, loaded from environment variables / .env"""
+
     def __init__(self):
         # Flask
         self.flask_env = os.getenv('FLASK_ENV', 'production')
         self.debug = os.getenv('FLASK_DEBUG', 'False').lower() == 'true'
-        
+
         # Deployer
         self.host = os.getenv('DEPLOYER_HOST', '0.0.0.0')
         self.port = int(os.getenv('DEPLOYER_PORT', 4000))
-        
+
         # Logging
         self.log_level = os.getenv('LOG_LEVEL', 'INFO')
-        
+
         # Docker
         self.docker_socket = os.getenv('DOCKER_SOCKET', '/var/run/docker.sock')
-        
+
         # Paths
         base_dir = Path(__file__).parent.parent
-        self.benchmarks_dir = Path(os.getenv('BENCHMARKS_DIR', str(base_dir / 'benchmarks')))
-        self.results_dir = Path(os.getenv('RESULTS_DIR', str(base_dir / 'results')))
-        self.logs_dir = Path(os.getenv('LOGS_DIR', str(base_dir / 'logs')))
-        
+        self.benchmarks_dir = Path(os.getenv('BENCHMARKS_DIR', str(base_dir / 'benchmarks'))).resolve()
+        self.results_dir = Path(os.getenv('RESULTS_DIR', str(base_dir / 'results'))).resolve()
+        self.logs_dir = Path(os.getenv('LOGS_DIR', str(base_dir / 'logs'))).resolve()
+
         # Ports
         self.port_start = int(os.getenv('PORT_START', 3001))
         self.port_end = int(os.getenv('PORT_END', 3071))
-        
+
         # Timing
         self.default_timeout = int(os.getenv('DEFAULT_TIMEOUT', 300))
         self.health_check_interval = int(os.getenv('HEALTH_CHECK_INTERVAL', 10))
         self.health_check_timeout = int(os.getenv('HEALTH_CHECK_TIMEOUT', 5))
         self.health_check_retries = int(os.getenv('HEALTH_CHECK_RETRIES', 5))
-        
-        # Ensure directories exist
+
+        # Reaper: how often to check for expired labs, in seconds
+        self.reaper_interval = int(os.getenv('REAPER_INTERVAL', 30))
+
+        # Only create directories we actually write to.
+        # NOTE: we deliberately do NOT auto-create benchmarks_dir -
+        # if it's missing, that almost always means the git submodule
+        # was never initialized, and we want that to be visible, not silently hidden.
         self.results_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
-        self.benchmarks_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Also keep uppercase for backwards compatibility
+
+        if not self.benchmarks_dir.exists():
+            logger.warning(
+                f"Benchmarks directory not found: {self.benchmarks_dir} "
+                f"(did you run 'git submodule update --init --recursive'?)"
+            )
+
+        # Keep uppercase aliases for backwards compatibility with any older code/snippets
         self.FLASK_ENV = self.flask_env
         self.FLASK_DEBUG = self.debug
         self.DEPLOYER_HOST = self.host
