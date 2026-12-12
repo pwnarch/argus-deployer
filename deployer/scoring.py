@@ -22,6 +22,8 @@ class Scorer:
 
     def benchmark_exists(self, benchmark_id):
         """Check if a benchmark's source directory exists"""
+        if not isinstance(benchmark_id, str) or not benchmark_id:
+            return False
         path = Path(self.config.benchmarks_dir) / benchmark_id / "src"
         return path.exists()
 

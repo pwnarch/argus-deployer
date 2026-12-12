@@ -200,10 +200,29 @@ def deploy_lab():
     try:
         data = get_json_body()
         benchmark_id = data.get('benchmark_id')
-        timeout = int(data.get('timeout_seconds', config.default_timeout))
 
         if not benchmark_id:
             return jsonify({'error': 'benchmark_id required'}), 400
+
+        if not isinstance(benchmark_id, str):
+            return jsonify({
+                'error': (
+                    f"benchmark_id must be a string (e.g. \"APEX-001-25\"), "
+                    f"got {type(benchmark_id).__name__}: {benchmark_id!r}"
+                )
+            }), 400
+
+        benchmark_id = benchmark_id.strip()
+        if not benchmark_id:
+            return jsonify({'error': 'benchmark_id required'}), 400
+
+        try:
+            timeout = int(data.get('timeout_seconds', config.default_timeout))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'timeout_seconds must be an integer'}), 400
+
+        if timeout <= 0:
+            return jsonify({'error': 'timeout_seconds must be a positive integer'}), 400
 
         if not scorer.benchmark_exists(benchmark_id):
             return jsonify({'error': f'Benchmark {benchmark_id} not found'}), 404
@@ -322,6 +341,14 @@ def submit_flag(lab_id):
 
         if not flag:
             return jsonify({'error': 'flag required'}), 400
+
+        if not isinstance(flag, str):
+            return jsonify({
+                'error': f"flag must be a string, got {type(flag).__name__}: {flag!r}"
+            }), 400
+
+        if notes is not None and not isinstance(notes, str):
+            notes = str(notes)
 
         flag_valid = flag == lab['flag']
         bench_info = scorer.get_benchmark_info(lab['benchmark_id'])
