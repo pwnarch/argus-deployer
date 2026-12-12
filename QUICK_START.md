@@ -9,8 +9,7 @@ cd /home/app
 git clone https://github.com/yourusername/argus-deployer.git
 cd argus-deployer
 
-# Initialize benchmarks submodule (71 benchmarks)
-git submodule update --init --recursive
+# Benchmarks ship vendored in the repo - nothing else to initialize
 ```
 
 ### Step 2: Setup Environment

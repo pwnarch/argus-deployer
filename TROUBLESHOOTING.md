@@ -1,3 +1,5 @@
+> **Note:** this doc predates vendoring the benchmark suite directly into the repo. Any `git submodule` commands below are obsolete - `benchmarks/benchmarks/` ships with a normal `git clone`, no extra step needed.
+
 # ARGUS Deployer - Troubleshooting Guide
 
 ## Common Issues & Solutions

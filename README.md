@@ -12,7 +12,10 @@ ARGUS Deployer is a production-ready REST API for the ARGUS Validation Benchmark
 - 🤖 **Agent Integration** - Your AI agent requests labs via HTTP
 - 📊 **Automatic Scoring** - Validates flags against expected results
 - 📈 **Metrics Collection** - Per-benchmark and aggregate reporting
-- 🔧 **Port Management** - Automatic allocation (3001-3071 range)
+- 🔧 **Port Management** - Resolves each benchmark's real port from its
+  docker-compose.yml (not every benchmark follows the 3001-3071 convention -
+  see "Port Reality" below) and detects unavoidable conflicts upfront
+- 📦 **Benchmarks vendored in-repo** - no submodule, no separate clone step
 - 🏠 **Single VPS Deployment** - Everything on your server
 
 ## Why This Deployer?
@@ -34,19 +37,18 @@ ARGUS Deployer is a production-ready REST API for the ARGUS Validation Benchmark
 ## Quick Start
 
 ```bash
-# 1. Clone
-git clone https://github.com/yourusername/argus-deployer.git
+# 1. Clone (the 71-benchmark suite is already included, no submodule step needed)
+git clone https://github.com/pwnarch/argus-deployer.git
 cd argus-deployer
 
 # 2. Setup
-git submodule update --init --recursive
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+./setup.sh
 
-# 3. Start
-python3 deployer/app.py
-# Deployer running on http://localhost:4000
+# 3. Start (prompts for the IP/hostname and port to expose, or set
+#    PUBLIC_IP / DEPLOYER_PORT env vars to skip the prompts)
+source venv/bin/activate
+./run.sh
+# Deployer running on http://0.0.0.0:<your chosen port> (default 4000)
 
 # 4. Deploy a lab
 curl -X POST http://localhost:4000/api/labs/deploy \
@@ -97,14 +99,37 @@ argus-deployer/
 │   ├── app.py              # Flask app (200 lines)
 │   ├── config.py           # Configuration
 │   ├── docker_manager.py   # Docker interaction
-│   ├── port_manager.py     # Port 3001-3071 management
-│   └── scoring.py          # Flag validation
-├── benchmarks/             # Git submodule (71 benchmarks)
+│   ├── port_manager.py     # Busy-port tracking + conflict detection
+│   ├── compose_utils.py    # Resolves each benchmark's REAL port
+│   └── scoring.py          # Flag validation + benchmark metadata
+├── benchmarks/benchmarks/  # Vendored (71 benchmarks, tracked in git)
 ├── agent-integration/      # For your AI agent
 ├── deployment/             # Systemd service, nginx config
 ├── results/                # Output (metrics, reports)
 └── tests/                  # Unit tests
 ```
+
+## ⚠️ Port Reality (important)
+
+The documented ARGUS scheme says every benchmark exposes `3000 + N`
+(APEX-005-25 → 3005). **In practice, upstream docker-compose.yml files are
+inconsistent**: about 40% of the 71 benchmarks hardcode an arbitrary port
+instead (3000, 4000, 5000, 8080, 8000, 8028, ...), and several of those
+collide with each other (e.g. 11 different benchmarks all hardcode `3000`).
+
+This deployer does **not** trust the ID-based guess. Instead it parses each
+benchmark's actual `docker-compose.yml` (`deployer/compose_utils.py`) to
+determine the real host port, and:
+
+- Returns the **real** port in the `url` field of `/api/labs/deploy` - always
+  trust that value, not `3000 + N`
+- Refuses to deploy a benchmark whose hardcoded port is already in use by
+  another active lab, with a `409` explaining exactly which lab is holding it
+- Exposes a `port_conflicts` map via `GET /api/health` and a
+  `conflicts_with` field per benchmark via `GET /api/benchmarks`, so you can
+  see upfront which benchmarks can never run at the same time
+- Never hands a benchmark the deployer's own port (e.g. `APEX-002-25` and
+  `APEX-033-25` both hardcode port `4000`, the deployer's own default port)
 
 ## Usage
 
