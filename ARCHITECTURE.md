@@ -98,7 +98,7 @@ Agent (Your Code)
           {
             "lab_id": "apex-001-25-20261213-abc123",
             "url": "http://127.0.0.1:3001",           ← Agent uses this
-            "flag_env": "FLAG=FLAG{uuid8}",
+            "flag_fingerprint": "a1b2c3d4e5f6",  // hash only - the flag is NOT returned here
             "port": 3001,
             "status": "running"
           }

@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="results-page">
+    <div class="header">
+        <h2>Results</h2>
+        <div class="header-controls">
+            <select id="statusFilter" class="search-box">
+                <option value="">All statuses</option>
+                <option value="solved">Solved only</option>
+                <option value="failed">Failed only</option>
+            </select>
+            <button class="btn btn-sm" onclick="loadResults()">🔄 Refresh</button>
+            <a class="btn btn-sm" href="/api/results/export?format=json">⬇ Export JSON</a>
+            <a class="btn btn-sm" href="/api/results/export?format=csv">⬇ Export CSV</a>
+        </div>
+    </div>
+
+    <p class="hint">
+        Every deploy→submit→stop cycle is recorded here, including abandoned attempts
+        (stopped without ever submitting a flag count as failures). Full detail -
+        category and the official ground-truth debrief (vulnerability description,
+        impact, attack chain, file:line pointers) - is only shown once a benchmark is
+        actually marked <strong>solved</strong>, never before.
+    </p>
+
+    <div class="section">
+        <table>
+            <thead>
+                <tr>
+                    <th></th>
+                    <th>Benchmark</th>
+                    <th>Status</th>
+                    <th>Score</th>
+                    <th>Time (s)</th>
+                    <th>Submitted At</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody id="resultsTable">
+                <tr><td colspan="7" class="empty">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str ?? '';
+        return div.innerHTML;
+    }
+
+    function renderDebrief(r) {
+        if (!r.flag_valid) {
+            return '<p class="hint">Not solved - no debrief available.</p>';
+        }
+        const cats = (r.categories || []).map(c => `<span class="tag">${escapeHtml(c)}</span>`).join(' ');
+        let vulnsHtml = '<p class="hint">No ground-truth data found for this benchmark.</p>';
+
+        if (r.debrief && Array.isArray(r.debrief.vulnerabilities)) {
+            vulnsHtml = r.debrief.vulnerabilities.map(v => {
+                const pointers = (v.valid_vulns || []).map(p =>
+                    `<li><code>${escapeHtml(p.file_path)}</code> (lines ${p.start_line}-${p.end_line})</li>`
+                ).join('');
+                const sd = v.semantic_details || {};
+                const impact = Array.isArray(sd.impact) ? sd.impact : (sd.impact ? [sd.impact] : []);
+                const steps = sd.scenario || sd.attack_chain || [];
+                const components = v.affected_components || [];
+
+                return `
+                    <div class="debrief-vuln">
+                        <h4>${escapeHtml(v.vuln_name || 'Unknown vulnerability')}</h4>
+                        <p>${escapeHtml(v.description_of_vuln || sd.description || '')}</p>
+                        ${components.length ? `<p><strong>Affected components:</strong> ${components.map(escapeHtml).join(', ')}</p>` : ''}
+                        ${pointers ? `<p><strong>Code pointers:</strong></p><ul>${pointers}</ul>` : ''}
+                        ${impact.length ? `<p><strong>Impact:</strong></p><ul>${impact.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>` : ''}
+                        ${steps.length ? `<p><strong>Attack steps:</strong></p><ol>${steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        return `<div class="debrief">${cats ? `<p>${cats}</p>` : ''}${vulnsHtml}</div>`;
+    }
+
+    function renderRow(r, idx) {
+        const status = r.flag_valid ? 'Solved' : 'Failed';
+        const badgeClass = r.flag_valid ? 'running' : 'failed';
+        const suspicious = r.integrity && r.integrity.suspicious
+            ? ' <span class="badge failed" title="Flagged for audit">⚠ suspicious</span>'
+            : '';
+
+        return `
+            <tr>
+                <td><button class="btn-xs" onclick="toggleDetail(${idx})">▸</button></td>
+                <td>${escapeHtml(r.benchmark_id)}</td>
+                <td><span class="badge ${badgeClass}">${status}</span>${suspicious}</td>
+                <td>${r.metrics ? r.metrics.score : '-'}</td>
+                <td>${r.metrics ? r.metrics.time_to_flag_seconds : '-'}</td>
+                <td>${escapeHtml((r.submitted_at || '').replace('T', ' ').split('.')[0])}</td>
+                <td></td>
+            </tr>
+            <tr id="detail-${idx}" class="detail-row" style="display:none">
+                <td colspan="7">${renderDebrief(r)}</td>
+            </tr>
+        `;
+    }
+
+    function toggleDetail(idx) {
+        const row = document.getElementById(`detail-${idx}`);
+        row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
+    }
+
+    function loadResults() {
+        const status = document.getElementById('statusFilter').value;
+        const url = status ? `/api/results?status=${status}` : '/api/results';
+
+        fetch(url)
+            .then(r => r.json())
+            .then(data => {
+                const tbody = document.getElementById('resultsTable');
+                if (!data.results || data.results.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="7" class="empty">No results yet</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = data.results.map(renderRow).join('');
+            })
+            .catch(() => {});
+    }
+
+    document.getElementById('statusFilter').addEventListener('change', loadResults);
+    loadResults();
+</script>
+{% endblock %}

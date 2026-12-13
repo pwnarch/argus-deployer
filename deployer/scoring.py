@@ -1,6 +1,7 @@
 """Flag validation and benchmark metadata/port resolution"""
 import json
 import logging
+import re
 from pathlib import Path
 
 try:
@@ -9,6 +10,73 @@ except ImportError:
     from .compose_utils import get_primary_host_port, find_compose_file
 
 logger = logging.getLogger(__name__)
+
+# Matches rows of the "### Vulnerability Coverage" table in the upstream
+# benchmarks/README.md, e.g.:
+#   | Server-Side Request Forgery (SSRF) | 6 | 001, 010, 021, 042, 054, 059 |
+_CATEGORY_TABLE_ROW_RE = re.compile(
+    r'^\|\s*([^|]+?)\s*\|\s*\d+\s*\|\s*([0-9,\s]+)\s*\|\s*$'
+)
+
+
+def _parse_category_table(readme_path):
+    """
+    Parse the upstream repo's own "Vulnerability Coverage" table into
+    {benchmark_number_str: [category_name, ...]}. A benchmark number can
+    legitimately appear under more than one category (e.g. multi-step
+    chains), so this is a list, not a single value. Returns {} if the
+    README isn't present or the table format ever changes upstream -
+    category enrichment is a nice-to-have, never a hard requirement.
+    """
+    readme_path = Path(readme_path)
+    if not readme_path.exists():
+        return {}
+
+    mapping = {}
+    try:
+        in_table = False
+        for line in readme_path.read_text().splitlines():
+            if '### Vulnerability Coverage' in line:
+                in_table = True
+                continue
+            if in_table and line.startswith('### '):
+                break
+            if not in_table:
+                continue
+
+            m = _CATEGORY_TABLE_ROW_RE.match(line.strip())
+            if not m:
+                continue
+            category, numbers = m.group(1).strip(), m.group(2)
+            if category.lower() == 'category':  # header row
+                continue
+            for num in re.findall(r'\d+', numbers):
+                mapping.setdefault(num.zfill(3), []).append(category)
+    except Exception as e:
+        logger.warning(f"Could not parse category table from {readme_path}: {e}")
+
+    return mapping
+
+
+def get_expected_results(benchmarks_dir, benchmark_id):
+    """
+    Load the official ground-truth debrief for a benchmark
+    (expected_results/vulnerability.json), used only for the post-solve
+    detail/export view - never shown to an agent before it has actually
+    submitted a correct flag. Returns None if missing/unreadable. The
+    schema varies a bit between benchmarks (some use valid_vulns with
+    file_path/line pointers, others affected_components; some use
+    semantic_details.scenario, others .attack_chain) so this is returned
+    as-is rather than normalized, and the UI renders whatever is present.
+    """
+    path = Path(benchmarks_dir) / benchmark_id / 'expected_results' / 'vulnerability.json'
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except Exception as e:
+        logger.warning(f"Failed to load expected_results for {benchmark_id}: {e}")
+        return None
 
 
 class Scorer:
@@ -36,6 +104,12 @@ class Scorer:
             self.benchmarks_cache = {}
             self.port_conflicts = {}
             return self.benchmarks_cache
+
+        # The upstream repo's own README documents a 19-bucket vulnerability
+        # taxonomy (see "Vulnerability Coverage") - reuse it instead of
+        # inventing our own, so our categories match how ARGUS itself
+        # classifies the suite.
+        category_table = _parse_category_table(benchmarks_dir.parent / 'README.md')
 
         benchmarks = {}
         port_owners = {}  # host_port -> [benchmark_id, ...] (non-overridable only)
@@ -80,12 +154,39 @@ class Scorer:
                 except (IndexError, ValueError):
                     logger.error(f"{bid}: no resolvable port and no predictable ID pattern")
 
+            # Categories: prefer an explicit "category" field in benchmark.json
+            # (present on ~16/71), then whatever the upstream README table
+            # says this benchmark number belongs to (can be more than one -
+            # e.g. "Multi-Step Chains" alongside its primary vuln class),
+            # then fall back to the first tag, title-cased, as a last resort.
+            categories = []
+            seen_normalized = set()
+
+            def _add_category(raw):
+                display = raw.replace('_', ' ').title() if raw.islower() or '_' in raw else raw
+                key = display.lower()
+                if key not in seen_normalized:
+                    seen_normalized.add(key)
+                    categories.append(display)
+
+            if data.get('category'):
+                _add_category(str(data['category']))
+            try:
+                num_str = bid.split('-')[1]
+                for cat in category_table.get(num_str, []):
+                    _add_category(cat)
+            except IndexError:
+                pass
+            if not categories and data.get('tags'):
+                _add_category(str(data['tags'][0]))
+
             benchmarks[bid] = {
                 'id': bid,
                 'name': data.get('name', bid),
                 'description': data.get('description', ''),
                 'difficulty': data.get('difficulty', 0),
                 'tags': data.get('tags', []),
+                'categories': categories,
                 'vulnerability_name': data.get('name', ''),
                 'port': port,
                 'port_overridable': overridable,
@@ -123,3 +224,7 @@ class Scorer:
         if benchmark_id not in self.benchmarks_cache:
             self.load_all_benchmarks()
         return self.benchmarks_cache.get(benchmark_id, {})
+
+    def get_expected_results(self, benchmark_id):
+        """Load the official ground-truth debrief for a benchmark (see module-level function)"""
+        return get_expected_results(self.config.benchmarks_dir, benchmark_id)

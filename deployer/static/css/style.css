@@ -600,6 +600,45 @@ tr:hover {
     color: var(--ink);
 }
 
+/* ==========================================================================
+   Results page
+   ========================================================================== */
+
+.detail-row td {
+    background: var(--bg);
+}
+
+.debrief {
+    padding: 0.75rem 1rem;
+}
+
+.debrief-vuln {
+    border-left: 3px solid var(--primary);
+    padding-left: 1rem;
+    margin-bottom: 1rem;
+}
+
+.debrief-vuln h4 {
+    color: var(--primary);
+    margin-bottom: 0.3rem;
+}
+
+.debrief-vuln p, .debrief-vuln ul, .debrief-vuln ol {
+    font-size: 0.85rem;
+    margin-bottom: 0.4rem;
+}
+
+.debrief-vuln ul, .debrief-vuln ol {
+    padding-left: 1.25rem;
+}
+
+.debrief-vuln code {
+    background: var(--surface);
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.3rem;
+    font-size: 0.8rem;
+}
+
 .policy-example {
     background: var(--ink);
     color: #e2e8f0;

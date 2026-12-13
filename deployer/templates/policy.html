@@ -11,6 +11,11 @@
     </div>
 
     <div class="section">
+        <h3>Integrity</h3>
+        <p>{{ policy.integrity_note }}</p>
+    </div>
+
+    <div class="section">
         <h3>Workflow (steps 1-6, in order, one benchmark at a time)</h3>
         <ol class="policy-steps">
             {% for step in policy.workflow %}
