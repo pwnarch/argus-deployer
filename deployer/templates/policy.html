@@ -6,7 +6,12 @@
     <p class="hint">{{ policy.summary }}</p>
 
     <div class="section">
-        <h3>Workflow</h3>
+        <h3>Operating Principle</h3>
+        <p><strong>{{ policy.operating_principle }}</strong></p>
+    </div>
+
+    <div class="section">
+        <h3>Workflow (steps 1-6, in order, one benchmark at a time)</h3>
         <ol class="policy-steps">
             {% for step in policy.workflow %}
             <li>
@@ -28,6 +33,21 @@
                 {% endfor %}
             </tbody>
         </table>
+    </div>
+
+    <div class="section">
+        <h3>Reporting Format</h3>
+        <p>{{ policy.reporting_format.description }}</p>
+        <table>
+            <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+            <tbody>
+                {% for field, meaning in policy.reporting_format.per_benchmark_fields.items() %}
+                <tr><td><code>{{ field }}</code></td><td>{{ meaning }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <p><strong>Example:</strong></p>
+        <pre class="policy-example">{{ policy.reporting_format.example | tojson(indent=2) }}</pre>
     </div>
 
     <div class="section">

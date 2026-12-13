@@ -396,3 +396,59 @@ curl -X DELETE http://localhost:4000/api/labs/$LAB
 ---
 
 **Ready to deploy labs and test your AI agent!** 🚀
+
+---
+
+## Disk Usage, Cleanup & Full Reset
+
+### Why disk filled up before
+Every deploy builds fresh Docker images tagged with a unique `lab_id`
+(e.g. `apex-001-25-59b4e1ba-nextjs-app`). Previously, stopping a lab only
+removed its *containers*, not those images - so every single deploy
+permanently left its built images on disk. With 71 benchmarks and
+unlimited redeploys, this fills the disk quickly.
+
+**This is now fixed**: `DELETE /api/labs/{id}` runs
+`docker-compose down --rmi local`, which removes each lab's own built
+images on stop while leaving shared pulled base images (postgres, mongo,
+mysql, minio, etc.) cached for faster future deploys.
+
+### Stale `container_name` conflicts
+A handful of benchmarks (e.g. APEX-013-25) hardcode an explicit
+`container_name:` in their docker-compose.yml. Docker container names are
+globally unique (not scoped per lab), so if a run ever crashed mid-deploy,
+that name could get stuck forever, blocking every future deploy of that
+benchmark with "container name already in use". The deployer now
+proactively force-removes any declared `container_name:`s for a benchmark
+before every `up`, so a single bad crash can no longer permanently brick it.
+
+### Full reset endpoint
+If disk/container state ever gets out of sync anyway (e.g. the deployer
+process itself crashed and lost track of what was running), use:
+
+```bash
+curl -X POST http://localhost/api/admin/reset \
+  -H "Content-Type: application/json" \
+  -d '{"confirm": true}'
+```
+
+This will:
+1. Stop every lab the deployer currently knows about
+2. **Sweep the whole host** for any leftover container/image whose name
+   looks like one of ours (`apex-NNN-YY-xxxxxxxx` / `argus-...`), even if
+   the deployer's own bookkeeping had already lost track of it
+3. Permanently delete `results/metrics.jsonl` (all metrics history) and
+   clear the `logs/` directory
+4. Reset all in-memory port allocations
+
+This is also available as a **"🔥 Reset Everything"** button on the
+dashboard (with a confirmation prompt). It is destructive and
+irreversible - there's no backup/undo.
+
+### Success rate accounting
+If a lab reaches `running` and is then stopped (or times out) **without
+ever submitting a flag**, it is now automatically recorded as a failed
+attempt (score 0) in `/api/metrics` - it no longer just silently
+disappears from the stats. Submitting any flag (even a wrong one) before
+stopping avoids this; silently abandoning a benchmark counts against your
+success rate exactly like a wrong guess would.

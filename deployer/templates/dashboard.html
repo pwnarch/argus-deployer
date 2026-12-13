@@ -4,7 +4,10 @@
 <div class="dashboard">
     <div class="header">
         <h2>Dashboard</h2>
-        <button class="btn btn-primary" onclick="showDeployModal()">🚀 Deploy Lab</button>
+        <div class="header-controls">
+            <button class="btn btn-primary" onclick="showDeployModal()">🚀 Deploy Lab</button>
+            <button class="btn btn-sm btn-danger" onclick="resetEverything()">🔥 Reset Everything</button>
+        </div>
     </div>
 
     <div class="stats-grid">
@@ -221,6 +224,29 @@
                 }
             })
             .catch(e => alert('Error: ' + e.message));
+    }
+
+    function resetEverything() {
+        if (!confirm(
+            'This stops every active lab, sweeps the host for any leftover ' +
+            'ARGUS containers/images, and PERMANENTLY DELETES all metrics history. ' +
+            'This cannot be undone. Continue?'
+        )) return;
+
+        fetch('/api/admin/reset', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({confirm: true})
+        })
+        .then(r => r.json())
+        .then(data => {
+            alert(`✅ Reset complete.\n\nLabs stopped: ${(data.stopped_labs || []).length}\n` +
+                  `Containers swept: ${(data.sweep && data.sweep.containers || []).length}\n` +
+                  `Images swept: ${(data.sweep && data.sweep.images || []).length}\n` +
+                  `Metrics cleared: ${data.metrics_cleared}`);
+            loadDashboard();
+        })
+        .catch(e => alert('Error: ' + e.message));
     }
 
     loadDashboard();

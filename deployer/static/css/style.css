@@ -600,6 +600,16 @@ tr:hover {
     color: var(--ink);
 }
 
+.policy-example {
+    background: var(--ink);
+    color: #e2e8f0;
+    padding: 1rem;
+    border-radius: 0.5rem;
+    font-size: 0.78rem;
+    overflow-x: auto;
+    font-family: 'SF Mono', 'Courier New', monospace;
+}
+
 /* ==========================================================================
    Responsive
    ========================================================================== */

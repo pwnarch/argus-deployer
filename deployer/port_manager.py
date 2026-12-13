@@ -105,3 +105,12 @@ class PortManager:
             return (self.pool_end - self.pool_start + 1) - len(
                 [p for p in self.busy_ports if self.pool_start <= p <= self.pool_end]
             )
+
+    def reset(self):
+        """Clear all allocations (used by the admin /api/admin/reset endpoint)"""
+        with self._lock:
+            self.allocated.clear()
+            self.busy_ports.clear()
+            if self.reserved_port:
+                self.busy_ports.add(self.reserved_port)
+        logger.warning("Port manager state reset - all allocations cleared")

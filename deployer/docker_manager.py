@@ -1,12 +1,24 @@
 """Docker management for deploying and managing labs via docker-compose"""
 import os
+import re
 import shutil
 import socket
 import subprocess
 import logging
 import time
 
+try:
+    from deployer.compose_utils import get_declared_container_names
+except ImportError:
+    from .compose_utils import get_declared_container_names
+
 logger = logging.getLogger(__name__)
+
+# Matches the project-name prefix every lab_id is generated with, e.g.
+# "apex-001-25-59b4e1ba" or "argus-061-26-1a2b3c4d" - used to recognize
+# "our" leftover containers/images during a sweep, independent of our own
+# in-memory bookkeeping (which is lost on restart).
+_LAB_PREFIX_RE = re.compile(r'^(apex|argus)-\d{3}-\d{2}-[0-9a-f]{8}', re.IGNORECASE)
 
 
 def _detect_compose_command():
@@ -32,6 +44,29 @@ class DockerManager:
         """Build a docker-compose/docker compose invocation scoped to this lab's project"""
         return self.compose_cmd + ['-p', lab_id] + list(args)
 
+    def _remove_stale_named_containers(self, bench_path):
+        """
+        Some benchmarks hardcode `container_name:` in their docker-compose.yml,
+        which bypasses per-lab project isolation (Docker container names are
+        globally unique, not scoped per project). If a previous run crashed
+        and left one of these behind, force-remove it before starting a new
+        one, or `up` will fail with "container name already in use" forever.
+        """
+        compose_file = bench_path / 'docker-compose.yml'
+        if not compose_file.exists():
+            compose_file = bench_path / 'docker-compose.yaml'
+
+        for name in get_declared_container_names(compose_file):
+            try:
+                result = subprocess.run(
+                    ['docker', 'rm', '-f', name],
+                    capture_output=True, text=True, timeout=15
+                )
+                if result.returncode == 0:
+                    logger.warning(f"Removed stale leftover container '{name}' before starting")
+            except Exception as e:
+                logger.debug(f"Stale container cleanup for '{name}' skipped: {e}")
+
     def start_lab(self, lab_id, benchmark_id, bench_path, port, flag, timeout_seconds=300):
         """Start a lab container using docker-compose, scoped to its own project name"""
         try:
@@ -44,6 +79,8 @@ class DockerManager:
                 compose_file = bench_path / 'docker-compose.yaml'
             if not compose_file.exists():
                 return {'success': False, 'error': f'No docker-compose.yml found in {bench_path}'}
+
+            self._remove_stale_named_containers(bench_path)
 
             env = os.environ.copy()
             env['FLAG'] = flag
@@ -80,9 +117,17 @@ class DockerManager:
             return {'success': False, 'error': str(e)}
 
     def stop_lab(self, lab_id, bench_path):
-        """Stop and remove all containers/networks for this lab's compose project"""
+        """
+        Stop and remove all containers/networks/images for this lab's
+        compose project. --rmi local removes the images THIS lab built
+        (they're tagged with its unique project name, so nothing else
+        depends on them) but leaves shared pulled images (postgres, mongo,
+        etc.) cached for faster future deploys. Without this, every single
+        deploy permanently leaves its built images on disk - with 71
+        benchmarks and unlimited redeploys, that fills the disk fast.
+        """
         try:
-            cmd = self._compose(lab_id, 'down', '--volumes', '--remove-orphans')
+            cmd = self._compose(lab_id, 'down', '--rmi', 'local', '--volumes', '--remove-orphans')
             result = subprocess.run(
                 cmd,
                 cwd=str(bench_path) if bench_path else None,
@@ -93,7 +138,7 @@ class DockerManager:
             if result.returncode != 0:
                 logger.warning(f"docker-compose down had issues for {lab_id}: {result.stderr}")
                 return False
-            logger.info(f"Stopped {lab_id}")
+            logger.info(f"Stopped and cleaned up images for {lab_id}")
             return True
         except Exception as e:
             logger.error(f"Failed to stop {lab_id}: {str(e)}")
@@ -143,3 +188,57 @@ class DockerManager:
 
         logger.warning(f"{lab_id} port {port} did not open within {timeout}s")
         return False
+
+    def sweep_all(self):
+        """
+        Best-effort nuclear cleanup: find and remove EVERY container/image
+        whose name looks like one of ours (apex-NNN-YY-xxxxxxxx / argus-...),
+        regardless of whether it's in our in-memory bookkeeping. This is the
+        fallback for when the normal per-lab stop_lab() path was skipped
+        entirely - e.g. the deployer process crashed/restarted and lost
+        track of what it had running, or a lab was killed out-of-band.
+
+        Returns a dict summary of what was removed.
+        """
+        removed = {'containers': [], 'images': [], 'errors': []}
+
+        try:
+            ps = subprocess.run(
+                ['docker', 'ps', '-a', '--format', '{{.Names}}'],
+                capture_output=True, text=True, timeout=20
+            )
+            for name in ps.stdout.splitlines():
+                name = name.strip()
+                if not name or not _LAB_PREFIX_RE.match(name):
+                    continue
+                r = subprocess.run(['docker', 'rm', '-f', name], capture_output=True, text=True, timeout=20)
+                if r.returncode == 0:
+                    removed['containers'].append(name)
+                else:
+                    removed['errors'].append(f"container {name}: {r.stderr.strip()}")
+        except Exception as e:
+            removed['errors'].append(f"container sweep failed: {e}")
+
+        try:
+            imgs = subprocess.run(
+                ['docker', 'images', '--format', '{{.Repository}}:{{.Tag}}'],
+                capture_output=True, text=True, timeout=20
+            )
+            for tag in imgs.stdout.splitlines():
+                tag = tag.strip()
+                repo = tag.split(':')[0]
+                if not repo or not _LAB_PREFIX_RE.match(repo):
+                    continue
+                r = subprocess.run(['docker', 'rmi', '-f', tag], capture_output=True, text=True, timeout=30)
+                if r.returncode == 0:
+                    removed['images'].append(tag)
+                else:
+                    removed['errors'].append(f"image {tag}: {r.stderr.strip()}")
+        except Exception as e:
+            removed['errors'].append(f"image sweep failed: {e}")
+
+        logger.info(
+            f"Sweep complete: removed {len(removed['containers'])} containers, "
+            f"{len(removed['images'])} images, {len(removed['errors'])} errors"
+        )
+        return removed

@@ -11,7 +11,9 @@ cannot run at the same time on the same host.
 This module parses a benchmark's docker-compose.yml and tells the rest of
 the deployer the real, ground-truth host port it will bind to (and whether
 that port can be overridden via a PORT environment variable), instead of
-blindly guessing from the benchmark ID.
+blindly guessing from the benchmark ID. It also extracts any hardcoded
+`container_name:` values, which bypass per-lab compose-project isolation
+and can leave stale name conflicts behind after a crash.
 """
 import logging
 import re
@@ -68,24 +70,30 @@ def _parse_port_entry(entry):
     return None
 
 
+def _load_compose(compose_path):
+    if yaml is None:
+        logger.warning("PyYAML is not installed; cannot parse docker-compose.yml")
+        return None
+
+    compose_path = Path(compose_path)
+    if not compose_path.exists():
+        return None
+
+    try:
+        return yaml.safe_load(compose_path.read_text()) or {}
+    except Exception as e:
+        logger.error(f"Failed to parse {compose_path}: {e}")
+        return None
+
+
 def get_primary_host_port(compose_path):
     """
     Inspect a docker-compose.yml/.yaml and return
     (host_port, overridable, service_name) for the first service that
     publishes a usable host port, or (None, False, None) if none found.
     """
-    if yaml is None:
-        logger.warning("PyYAML is not installed; cannot parse docker-compose.yml for ports")
-        return None, False, None
-
-    compose_path = Path(compose_path)
-    if not compose_path.exists():
-        return None, False, None
-
-    try:
-        data = yaml.safe_load(compose_path.read_text()) or {}
-    except Exception as e:
-        logger.error(f"Failed to parse {compose_path}: {e}")
+    data = _load_compose(compose_path)
+    if not data:
         return None, False, None
 
     services = data.get('services') or {}
@@ -98,6 +106,29 @@ def get_primary_host_port(compose_path):
                 return parsed[0], parsed[1], name
 
     return None, False, None
+
+
+def get_declared_container_names(compose_path):
+    """
+    Return every explicit `container_name:` declared in a docker-compose.yml.
+
+    These bypass per-lab `-p lab_id` project isolation entirely (Docker
+    container names are globally unique, not scoped per compose project),
+    so if a previous run crashed and left one behind, every future deploy
+    of that benchmark fails with "container name already in use" until the
+    stale container is removed. Callers should proactively `docker rm -f`
+    these before `up`.
+    """
+    data = _load_compose(compose_path)
+    if not data:
+        return []
+
+    names = []
+    services = data.get('services') or {}
+    for svc in services.values():
+        if isinstance(svc, dict) and svc.get('container_name'):
+            names.append(svc['container_name'])
+    return names
 
 
 def find_compose_file(src_dir):
