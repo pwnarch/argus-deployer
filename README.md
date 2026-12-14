@@ -90,6 +90,9 @@ correct submission does.
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | `GET` | `/api/policy` | Agent-facing usage policy/workflow (JSON) |
+| `GET` | `/api/progress` | How many of the 71 are completed + `next_benchmark_id` (resume point) |
+| `GET` | `/api/results` | Every recorded run; solved ones include categories, ARGUS manifest and full debrief. Filters: `benchmark_id`, `status=solved\|failed` |
+| `GET` | `/api/results/export` | Download results as `format=json\|csv`; add `benchmark_id=` to export a single benchmark |
 | `POST` | `/api/labs/deploy` | Deploy new lab, get unique URL (status: starting) |
 | `GET` | `/api/labs/{id}/status` | Check lab status (starting/running/stopping/failed) |
 | `GET` | `/api/labs/{id}/logs` | Get container logs |

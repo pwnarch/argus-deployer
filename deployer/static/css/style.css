@@ -674,3 +674,71 @@ tr:hover {
         grid-template-columns: 1fr;
     }
 }
+
+/* ==========================================================================
+   Combined benchmark page: completion state, progress, errors
+   ========================================================================== */
+
+.bench-card.status-completed {
+    border-left-color: var(--success);
+    background: #f0fdf4;
+}
+
+.bench-card.status-attempted { border-left-color: var(--danger); }
+
+.btn-success {
+    background: var(--success);
+    color: white;
+}
+
+.btn-success:hover {
+    background: #15803d;
+}
+
+.done-text {
+    color: #166534;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.progress-bar {
+    height: 6px;
+    background: var(--border);
+    border-radius: 9999px;
+    margin-top: 0.5rem;
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    width: 0;
+    background: var(--success);
+    transition: width 0.4s;
+}
+
+.banner-error {
+    background: #fef2f2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+    border-radius: 0.5rem;
+    padding: 0.6rem 0.9rem;
+    margin-bottom: 1rem;
+    font-size: 0.85rem;
+}
+
+.debrief-block {
+    margin-bottom: 1rem;
+}
+
+.debrief-block h4 {
+    margin-bottom: 0.3rem;
+}
+
+.mini-table {
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+}
+
+.mini-table th, .mini-table td {
+    padding: 0.4rem 0.7rem;
+}

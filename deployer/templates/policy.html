@@ -6,8 +6,23 @@
     <p class="hint">{{ policy.summary }}</p>
 
     <div class="section">
+        <h3>Mission</h3>
+        <p><strong>{{ policy.mission }}</strong></p>
+    </div>
+
+    <div class="section">
+        <h3>Time budget per lab</h3>
+        <p>{{ policy.time_budget.text }}</p>
+    </div>
+
+    <div class="section">
+        <h3>When are you done?</h3>
+        <p>{{ policy.completion_rule }}</p>
+    </div>
+
+    <div class="section">
         <h3>Operating Principle</h3>
-        <p><strong>{{ policy.operating_principle }}</strong></p>
+        <p>{{ policy.operating_principle }}</p>
     </div>
 
     <div class="section">

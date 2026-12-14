@@ -6,14 +6,47 @@
         <h2>Benchmarks</h2>
         <div class="header-controls">
             <input type="text" id="searchBox" placeholder="Search by id..." class="search-box">
-            <button class="btn btn-sm" onclick="refreshBenchmarks()">🔄 Refresh</button>
+            <select id="stateFilter" class="search-box">
+                <option value="">All</option>
+                <option value="idle">Not started</option>
+                <option value="active">Active now</option>
+                <option value="attempted">Attempted, unsolved</option>
+                <option value="completed">Completed</option>
+            </select>
+            <a class="btn btn-sm" href="/results">📊 All results</a>
+            <a class="btn btn-sm" href="/api/results/export?format=json">⬇ Export JSON</a>
+            <a class="btn btn-sm" href="/api/results/export?format=csv">⬇ Export CSV</a>
+            <button class="btn btn-sm btn-danger" onclick="resetEverything()">🔥 Reset</button>
         </div>
     </div>
 
+    <div class="stats-grid">
+        <div class="stat-card">
+            <h3>Completed</h3>
+            <p class="stat-value"><span id="statCompleted">0</span> / <span id="statTotal">71</span></p>
+            <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+        <div class="stat-card">
+            <h3>Active labs</h3>
+            <p class="stat-value" id="statActive">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Attempted, unsolved</h3>
+            <p class="stat-value" id="statAttempted">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Not started</h3>
+            <p class="stat-value" id="statIdle">71</p>
+        </div>
+    </div>
+
+    <div class="banner-error" id="banner" style="display:none"></div>
+
     <p class="hint">
-        71 fixed benchmarks, one lab slot each. Click <strong>Start</strong> to deploy,
-        <strong>Stop</strong> to tear it down. Some benchmarks hardcode the same host port
-        in their docker-compose.yml and cannot run at the same time - those are flagged below.
+        One card per benchmark, in order 1&rarr;71. <strong>Start</strong> deploys a lab,
+        <strong>Stop</strong> tears it down. Once a benchmark is solved it is marked
+        <strong>Completed</strong> and you can open its detailed results or export them.
+        Some benchmarks hardcode the same host port and cannot run at the same time - those are flagged.
     </p>
 
     <div class="benchmarks-grid" id="benchmarksGrid">
@@ -22,107 +55,153 @@
 </div>
 
 <script>
-    const STATUS_LABELS = {
+    const STATE_LABELS = {
+        idle: '⚪ Not started',
+        attempted: '❌ Attempted',
+        completed: '✅ Completed',
         starting: '🟡 Starting…',
         running: '🟢 Running',
         stopping: '🟠 Stopping…',
-        failed: '🔴 Failed'
+        failed: '🔴 Failed to start'
     };
 
     let allBenchmarks = [];
+    let loading = false;
 
-    function escapeHtml(str) {
-        const div = document.createElement('div');
-        div.textContent = str ?? '';
-        return div.innerHTML;
+    function escapeHtml(value) {
+        return String(value === null || value === undefined ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function stateOf(b) {
+        if (b.active_lab) return b.active_lab.status;
+        if (b.completed) return 'completed';
+        if (b.attempts > 0) return 'attempted';
+        return 'idle';
     }
 
     function renderCard(b) {
         const lab = b.active_lab;
-        const status = lab ? lab.status : null;
-        const statusLabel = status ? (STATUS_LABELS[status] || status) : '⚪ Not running';
-        const busy = status === 'starting' || status === 'stopping';
+        const state = stateOf(b);
+        const id = escapeHtml(b.id);
 
-        let actionButton;
+        const actions = [];
         if (!lab) {
-            actionButton = `<button class="btn btn-sm btn-primary" onclick="startLab('${b.id}')">▶ Start</button>`;
-        } else if (status === 'running') {
-            actionButton = `<button class="btn btn-sm btn-danger" onclick="stopLab('${lab.lab_id}')">■ Stop</button>`;
-        } else if (status === 'failed') {
-            actionButton = `
-                <button class="btn btn-sm btn-primary" onclick="startLab('${b.id}')">↻ Retry</button>
-                <button class="btn btn-sm btn-danger" onclick="stopLab('${lab.lab_id}')">✕ Dismiss</button>
-            `;
+            actions.push(`<button class="btn btn-sm btn-primary" onclick="startLab('${id}')">${b.completed ? '↻ Re-run' : (b.attempts > 0 ? '↻ Retry' : '▶ Start')}</button>`);
+        } else if (lab.status === 'running') {
+            actions.push(`<button class="btn btn-sm btn-danger" onclick="stopLab('${escapeHtml(lab.lab_id)}')">■ Stop</button>`);
+        } else if (lab.status === 'failed') {
+            actions.push(`<button class="btn btn-sm btn-primary" onclick="startLab('${id}')">↻ Retry</button>`);
+            actions.push(`<button class="btn btn-sm btn-danger" onclick="stopLab('${escapeHtml(lab.lab_id)}')">✕ Dismiss</button>`);
         } else {
-            actionButton = `<button class="btn btn-sm" disabled>${busy ? '⏳ Please wait…' : ''}</button>`;
+            actions.push(`<button class="btn btn-sm" disabled>⏳ Please wait…</button>`);
+        }
+        if (b.completed) {
+            actions.push(`<a class="btn btn-sm btn-success" href="/results?benchmark_id=${encodeURIComponent(b.id)}">See Results</a>`);
+            actions.push(`<a class="btn btn-sm" href="/api/results/export?benchmark_id=${encodeURIComponent(b.id)}&format=json">⬇ Export</a>`);
         }
 
-        const urlRow = (lab && status === 'running' && lab.url)
+        const nameRow = (b.name && b.name !== b.id) ? `<p class="bench-name">${escapeHtml(b.name)}</p>` : '';
+        const tagsRow = (Array.isArray(b.tags) && b.tags.length)
+            ? `<p class="bench-tags">${b.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join(' ')}</p>` : '';
+        const catRow = (Array.isArray(b.categories) && b.categories.length)
+            ? `<p class="bench-tags">${b.categories.map(c => `<span class="tag">${escapeHtml(c)}</span>`).join(' ')}</p>` : '';
+
+        const urlRow = (lab && lab.status === 'running' && lab.url)
             ? `<p><strong>URL:</strong> <code>${escapeHtml(lab.url)}</code>
-                 <button class="btn btn-xs" onclick="copyToClipboard('${lab.url}')">📋</button></p>`
-            : '';
-
+                 <button class="btn btn-xs" onclick="copyToClipboard('${escapeHtml(lab.url)}')">📋</button></p>` : '';
         const errorRow = (lab && lab.error)
-            ? `<p class="error-text"><strong>Error:</strong> ${escapeHtml(lab.error)}</p>`
-            : '';
-
-        const conflictRow = (b.conflicts_with && b.conflicts_with.length)
-            ? `<p class="warn-text">⚠️ Shares port ${b.port} with: ${escapeHtml(b.conflicts_with.join(', '))}</p>`
-            : '';
-
-        // Metadata (name/tags) is hidden by default (see --debug / REVEAL_METADATA)
-        // so an agent can't just read the vulnerability class off a label. When
-        // hidden, the API sets name === id, so there's nothing extra to show.
-        const nameRow = (b.name && b.name !== b.id)
-            ? `<p class="bench-name">${escapeHtml(b.name)}</p>`
-            : '';
-        const tagsRow = (b.tags && b.tags.length)
-            ? `<p class="bench-tags">${b.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join(' ')}</p>`
-            : '';
+            ? `<p class="error-text"><strong>Error:</strong> ${escapeHtml(lab.error)}</p>` : '';
+        const conflictRow = (Array.isArray(b.conflicts_with) && b.conflicts_with.length)
+            ? `<p class="warn-text">⚠️ Shares port ${escapeHtml(b.port)} with: ${escapeHtml(b.conflicts_with.join(', '))}</p>` : '';
+        const doneRow = b.completed
+            ? `<p class="done-text">Solved ${escapeHtml((b.solved_at || '').replace('T', ' ').split('.')[0])}${b.attempts > 1 ? ` &middot; ${b.attempts} runs` : ''}</p>`
+            : (b.attempts > 0 ? `<p class="bench-meta">${b.attempts} run${b.attempts > 1 ? 's' : ''} so far, not solved yet</p>` : '');
 
         return `
-            <div class="bench-card status-${status || 'idle'}" data-id="${escapeHtml(b.id)}">
+            <div class="bench-card status-${state}" data-id="${id}">
                 <div class="bench-card-header">
-                    <h3>${escapeHtml(b.id)}</h3>
-                    <span class="badge-status">${statusLabel}</span>
+                    <h3>${id}</h3>
+                    <span class="badge-status">${STATE_LABELS[state] || escapeHtml(state)}</span>
                 </div>
                 ${nameRow}
                 <p class="bench-meta">
-                    Difficulty: ${b.difficulty ?? '-'} &middot; Port: ${b.port ?? '?'}${b.port_overridable ? ' (flexible)' : ''}
+                    Difficulty: ${escapeHtml(b.difficulty === undefined ? '-' : b.difficulty)} &middot; Port: ${escapeHtml(b.port === undefined || b.port === null ? '?' : b.port)}${b.port_overridable ? ' (flexible)' : ''}
                 </p>
-                ${tagsRow}
-                ${urlRow}
-                ${errorRow}
-                ${conflictRow}
-                <div class="bench-card-actions">
-                    ${actionButton}
-                </div>
+                ${catRow}${tagsRow}
+                ${doneRow}
+                ${urlRow}${errorRow}${conflictRow}
+                <div class="bench-card-actions">${actions.join(' ')}</div>
             </div>
         `;
     }
 
+    function safeRenderCard(b) {
+        try {
+            return renderCard(b);
+        } catch (e) {
+            return `<div class="bench-card status-failed"><div class="bench-card-header"><h3>${escapeHtml(b && b.id)}</h3></div>
+                    <p class="error-text">Could not render this card: ${escapeHtml(e.message)}</p></div>`;
+        }
+    }
+
+    function matchesFilters(b) {
+        const q = (document.getElementById('searchBox').value || '').toLowerCase().trim();
+        if (q && !String(b.id).toLowerCase().includes(q)) return false;
+        const f = document.getElementById('stateFilter').value;
+        if (!f) return true;
+        const state = stateOf(b);
+        if (f === 'active') return ['starting', 'running', 'stopping', 'failed'].includes(state) || !!b.active_lab;
+        return state === f;
+    }
+
+    function updateStats() {
+        const total = allBenchmarks.length;
+        const completed = allBenchmarks.filter(b => b.completed).length;
+        const active = allBenchmarks.filter(b => b.active_lab).length;
+        const attempted = allBenchmarks.filter(b => !b.completed && b.attempts > 0).length;
+        const idle = allBenchmarks.filter(b => !b.completed && !b.attempts && !b.active_lab).length;
+        document.getElementById('statCompleted').textContent = completed;
+        document.getElementById('statTotal').textContent = total;
+        document.getElementById('statActive').textContent = active;
+        document.getElementById('statAttempted').textContent = attempted;
+        document.getElementById('statIdle').textContent = idle;
+        document.getElementById('progressFill').style.width = (total ? (completed / total) * 100 : 0) + '%';
+    }
+
     function render() {
         const grid = document.getElementById('benchmarksGrid');
-        const query = (document.getElementById('searchBox').value || '').toLowerCase().trim();
-        const filtered = query
-            ? allBenchmarks.filter(b => b.id.toLowerCase().includes(query))
-            : allBenchmarks;
-
-        if (filtered.length === 0) {
-            grid.innerHTML = '<p class="empty">No benchmarks match your search</p>';
+        const shown = allBenchmarks.filter(matchesFilters);
+        updateStats();
+        if (shown.length === 0) {
+            grid.innerHTML = '<p class="empty">No benchmarks match</p>';
             return;
         }
-        grid.innerHTML = filtered.map(renderCard).join('');
+        grid.innerHTML = shown.map(safeRenderCard).join('');
+    }
+
+    function showBanner(message) {
+        const banner = document.getElementById('banner');
+        banner.textContent = message;
+        banner.style.display = message ? 'block' : 'none';
     }
 
     function refreshBenchmarks() {
+        if (loading) return;
+        loading = true;
         fetch('/api/benchmarks')
-            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
             .then(data => {
                 allBenchmarks = data.benchmarks || [];
+                showBanner('');
                 render();
             })
-            .catch(() => {});
+            .catch(e => showBanner('Could not refresh from the deployer (' + e.message + '). Showing the last data received; retrying…'))
+            .finally(() => { loading = false; });
     }
 
     function startLab(benchmarkId) {
@@ -153,9 +232,32 @@
         navigator.clipboard.writeText(text).then(() => alert('Copied: ' + text));
     }
 
+    function resetEverything() {
+        if (!confirm(
+            'This stops every active lab, sweeps the host for leftover ARGUS containers/images, ' +
+            'and PERMANENTLY DELETES all results history. This cannot be undone. Continue?'
+        )) return;
+
+        fetch('/api/admin/reset', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({confirm: true})
+        })
+        .then(r => r.json())
+        .then(data => {
+            alert(`✅ Reset complete.\n\nLabs stopped: ${(data.stopped_labs || []).length}\n` +
+                  `Containers swept: ${(data.sweep && data.sweep.containers || []).length}\n` +
+                  `Images swept: ${(data.sweep && data.sweep.images || []).length}\n` +
+                  `Results cleared: ${data.metrics_cleared}`);
+            refreshBenchmarks();
+        })
+        .catch(e => alert('Error: ' + e.message));
+    }
+
     document.getElementById('searchBox').addEventListener('input', render);
+    document.getElementById('stateFilter').addEventListener('change', render);
 
     refreshBenchmarks();
-    setInterval(refreshBenchmarks, 4000); // fast poll so starting/stopping states update quickly
+    setInterval(refreshBenchmarks, 4000);
 </script>
 {% endblock %}

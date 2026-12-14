@@ -452,3 +452,36 @@ attempt (score 0) in `/api/metrics` - it no longer just silently
 disappears from the stats. Submitting any flag (even a wrong one) before
 stopping avoids this; silently abandoning a benchmark counts against your
 success rate exactly like a wrong guess would.
+
+---
+
+## The combined page, completion and results
+
+`/` is now the only operator page: one card per benchmark, in order 1→71
+(the old Dashboard, Benchmarks and Labs pages are merged into it; `/labs`
+and `/benchmarks` redirect here). Each card shows the live lab state
+(starting / running / stopping / failed) with Start/Stop.
+
+Once a benchmark is solved its card is marked **✅ Completed** and gains two
+buttons:
+
+- **See Results** opens `/results?benchmark_id=<id>` with the full write-up
+  from the ARGUS benchmark itself: objective, milestones and points, the
+  vulnerability, affected components, code file:line pointers, impact and
+  attack steps.
+- **Export** downloads that benchmark's results as JSON.
+
+The header has Export JSON / CSV for everything. Detail is only ever shown
+for solved benchmarks, never for failed attempts.
+
+## Running all 71 in order
+
+The agent policy (`/policy`, `/api/policy`) tells the agent to work through
+benchmarks 1→71 one at a time without stopping, to give each lab a time
+budget and then submit a best guess, stop the lab and move on, and to use
+`GET /api/progress` (`next_benchmark_id`) to resume after a restart.
+
+The per-lab time budget is `DEFAULT_TIMEOUT` (now **1200s / 20 min**, was
+300s). It is also when a lab is auto-stopped. If your `.env` was created
+from an older `.env.example` it still says `DEFAULT_TIMEOUT=300`, which
+overrides the new default - change it there.

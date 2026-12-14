@@ -60,7 +60,11 @@ class Config:
         self.port_end = int(os.getenv('PORT_END', 3071))
 
         # Timing
-        self.default_timeout = int(os.getenv('DEFAULT_TIMEOUT', 300))
+        # Per-lab time budget. Also the point at which a lab is auto-stopped,
+        # so it doubles as the "give up on this lab and move on" limit that
+        # the agent policy tells the agent to respect. 42 of the 71 benchmarks
+        # are difficulty 3, so 5 minutes (the old default) was far too short.
+        self.default_timeout = int(os.getenv('DEFAULT_TIMEOUT', 1200))
         self.health_check_interval = int(os.getenv('HEALTH_CHECK_INTERVAL', 10))
         self.health_check_timeout = int(os.getenv('HEALTH_CHECK_TIMEOUT', 5))
         self.health_check_retries = int(os.getenv('HEALTH_CHECK_RETRIES', 5))

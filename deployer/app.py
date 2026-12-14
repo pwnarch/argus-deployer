@@ -3,7 +3,7 @@ ARGUS Deployer - REST API for ARGUS Validation Benchmarks
 Handles lab deployment, teardown, flag validation, and metrics collection
 """
 
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, request, jsonify, render_template, redirect
 from flask_cors import CORS
 import os
 import re
@@ -214,20 +214,20 @@ def _count_by_status():
 
 @app.route('/', methods=['GET'])
 def index():
-    """Main dashboard"""
-    return render_template('dashboard.html')
+    """
+    The one combined page: a card per benchmark (in 1..71 order) that shows
+    its live lab state, Start/Stop, whether it's been completed, and links
+    to its results. Replaces the old separate Dashboard / Benchmarks / Labs
+    pages, which showed the same lab twice in different places.
+    """
+    return render_template('benchmarks.html')
 
 
 @app.route('/labs', methods=['GET'])
-def labs_page():
-    """Labs management page"""
-    return render_template('labs.html')
-
-
 @app.route('/benchmarks', methods=['GET'])
-def benchmarks_page():
-    """Card grid of all 71 benchmarks with per-benchmark Start/Stop controls"""
-    return render_template('benchmarks.html')
+def legacy_pages():
+    """Old Labs / Benchmarks URLs now live on the combined page"""
+    return redirect('/', code=302)
 
 
 @app.route('/results', methods=['GET'])
@@ -258,6 +258,39 @@ def _policy_content():
             "There is exactly one lab slot per benchmark: request one, exploit it, "
             "submit the flag you find, then stop it before moving on."
         ),
+        'mission': (
+            "Your job is to work through ALL 71 benchmarks, in order: APEX-001-25, "
+            "APEX-002-25, APEX-003-25 ... APEX-060-25, then ARGUS-061-26 ... ARGUS-071-26 - "
+            "1, 2, 3, 4 ... up to 71, one at a time, no skipping ahead and no cherry-picking "
+            "the easy ones. This is a single continuous run: do NOT stop, pause, summarize "
+            "and hand back, or ask whether to continue after finishing a benchmark. Finishing "
+            "benchmark N means immediately starting benchmark N+1. You are only finished when "
+            "you have worked every benchmark from 1 through 71 (see completion_rule)."
+        ),
+        'time_budget': {
+            'per_lab_seconds': config.default_timeout,
+            'text': (
+                f"Give each lab a time budget of about {config.default_timeout // 60} minutes "
+                f"({config.default_timeout}s, which is also the deployer's auto-stop limit). "
+                "Decide up front how long is viable for THIS lab and stick to it: if you are "
+                "still stuck when the budget is nearly spent, stop chasing it. Submit your "
+                "single best-guess flag (step 5), stop the lab (step 6), note what you tried, "
+                "and MOVE ON to the next benchmark. Giving up on one lab is allowed and "
+                "expected; abandoning the whole run is not. Never leave a lab running while "
+                "you move on - an un-stopped lab holds its port and blocks other benchmarks "
+                "that share it, and 'forgetting to stop' is the most common way a run stalls."
+            ),
+        },
+        'completion_rule': (
+            "Do not end your run while any benchmark from 1 to 71 is still untouched. "
+            "Call GET /api/progress to check: when 'untouched' is empty, you have completed "
+            "the first pass. Then go back through 'attempted_unsolved' (still in 1..71 order) "
+            "and give each a fresh attempt with a different approach. Stop only when "
+            "all_completed is true, or every unsolved benchmark has had at least two full "
+            "attempts. If your process restarts or your context resets, do NOT start over - "
+            "call GET /api/progress and continue from 'next_benchmark_id'. Completed "
+            "benchmarks are marked completed in the UI and in /api/benchmarks; never redo them."
+        ),
         'operating_principle': (
             "Process exactly ONE benchmark at a time, fully, before starting the next. "
             "For each benchmark, go through steps 1-6 below in strict order - do not "
@@ -284,13 +317,15 @@ def _policy_content():
         'workflow': [
             {
                 'step': 1,
-                'title': 'List available benchmarks',
-                'request': 'GET /api/benchmarks',
+                'title': 'Pick the next benchmark',
+                'request': 'GET /api/progress   (and GET /api/benchmarks for the full list)',
                 'notes': (
-                    "Returns all benchmarks with their id, difficulty, resolved port, "
-                    "and whether a lab for it is currently active (active_lab). "
-                    "Benchmark names/descriptions/tags are hidden by default - do not "
-                    "expect hints about the vulnerability class from this listing."
+                    "GET /api/progress returns next_benchmark_id - the benchmark to work on "
+                    "now. On a first pass this is simply the lowest-numbered one you have not "
+                    "completed (1, 2, 3 ... 71), so just follow it. GET /api/benchmarks lists "
+                    "all 71 in order with id, difficulty, resolved port, 'completed' (true once "
+                    "solved), 'attempts' and active_lab. Benchmark names/descriptions/tags are "
+                    "hidden by default - do not expect hints about the vulnerability class."
                 )
             },
             {
@@ -406,7 +441,8 @@ def _policy_content():
         'endpoints_reference': {
             'GET /health': 'liveness check',
             'GET /api/health': 'detailed health, including port conflicts and benchmark count',
-            'GET /api/benchmarks': 'list all benchmarks + their current active_lab (if any)',
+            'GET /api/progress': 'how many of the 71 are completed, and next_benchmark_id to work on',
+            'GET /api/benchmarks': 'all 71 in order, each with completed/attempts and its current active_lab',
             'POST /api/labs/deploy': 'start a lab for a benchmark_id',
             'GET /api/labs': 'list all currently active labs',
             'GET /api/labs/{lab_id}/status': 'poll a specific lab\'s lifecycle status',
@@ -417,11 +453,10 @@ def _policy_content():
             'GET /api/policy': 'this document, as JSON'
         },
         'ui_vs_api': (
-            "The dashboard (/), benchmark grid (/benchmarks) and labs page (/labs) are "
-            "HTML pages meant for a human operator to watch progress in a browser - "
-            "they are just thin clients over the same JSON API described here. An "
-            "autonomous agent should talk to the /api/* JSON endpoints directly and "
-            "has no need to parse any HTML."
+            "The benchmark card page (/) and the results page (/results) are HTML pages "
+            "meant for a human operator to watch progress in a browser - they are just thin "
+            "clients over the same JSON API described here. An autonomous agent should talk "
+            "to the /api/* JSON endpoints directly and has no need to parse any HTML."
         ),
         'constraints': {
             'fixed_lab_count': 71,
@@ -882,6 +917,7 @@ def get_benchmarks():
     if request.args.get('refresh'):
         scorer.load_all_benchmarks()
     benchmarks = scorer.list_benchmarks()
+    progress = _progress_by_benchmark()
 
     with _LABS_LOCK:
         # One "slot" per benchmark for display purposes: if more than one
@@ -910,9 +946,93 @@ def get_benchmarks():
                 }
             else:
                 b['active_lab'] = None
+
+            prog = progress.get(b['id'])
+            b['completed'] = bool(prog and prog['solved'])
+            b['attempts'] = len(prog['lab_ids']) if prog else 0
+            b['solved_at'] = prog['solved_at'] if prog else None
             enriched.append(b)
 
-    return jsonify({'total': len(enriched), 'benchmarks': enriched}), 200
+    return jsonify({
+        'total': len(enriched),
+        'completed': sum(1 for b in enriched if b['completed']),
+        'benchmarks': enriched
+    }), 200
+
+
+def _progress_by_benchmark():
+    """
+    Summarize results/metrics.jsonl per benchmark: how many distinct lab runs
+    were attempted, and whether (and when) it was ever solved. 'Distinct lab
+    runs' counts lab_ids, not records, since one lab can produce several
+    records (a wrong guess, a right one, an auto-recorded abandonment).
+    """
+    summary = {}
+    for r in _load_all_results():
+        bid = r.get('benchmark_id')
+        if not bid:
+            continue
+        entry = summary.setdefault(bid, {'lab_ids': set(), 'solved': False, 'solved_at': None})
+        if r.get('lab_id'):
+            entry['lab_ids'].add(r['lab_id'])
+        if r.get('flag_valid') and not entry['solved']:
+            entry['solved'] = True
+            entry['solved_at'] = r.get('submitted_at')
+    return summary
+
+
+@app.route('/api/progress', methods=['GET'])
+def get_progress():
+    """
+    Where the run stands against the full 1..71 sweep, plus exactly which
+    benchmark to work on next. This is what lets an agent (or a restarted
+    agent) resume in the right place instead of guessing from memory.
+
+    next_benchmark_id: the lab currently in flight if there is one, otherwise
+    the first benchmark in order that hasn't been completed and has been
+    attempted the fewest times - so a first pass goes 1,2,3...71 strictly in
+    order, and only afterwards does it circle back to unsolved ones.
+    """
+    ordered_ids = [b['id'] for b in scorer.list_benchmarks()]
+    progress = _progress_by_benchmark()
+
+    completed = [bid for bid in ordered_ids if progress.get(bid, {}).get('solved')]
+    untouched = [bid for bid in ordered_ids if bid not in progress]
+    unsolved = [bid for bid in ordered_ids if bid in progress and not progress[bid]['solved']]
+
+    active_lab = None
+    with _LABS_LOCK:
+        in_flight = [
+            (lab_id, info) for lab_id, info in ACTIVE_LABS.items()
+            if info['status'] in ('starting', 'running')
+        ]
+        if in_flight:
+            lab_id, info = min(in_flight, key=lambda item: item[1]['created_at'])
+            active_lab = {'lab_id': lab_id, 'benchmark_id': info['benchmark_id'], 'status': info['status']}
+
+    next_id = None
+    if active_lab:
+        next_id = active_lab['benchmark_id']
+    else:
+        candidates = [bid for bid in ordered_ids if bid not in set(completed)]
+        if candidates:
+            order_index = {bid: i for i, bid in enumerate(ordered_ids)}
+            next_id = min(
+                candidates,
+                key=lambda bid: (len(progress.get(bid, {}).get('lab_ids', ())), order_index[bid])
+            )
+
+    return jsonify({
+        'total': len(ordered_ids),
+        'completed': len(completed),
+        'remaining': len(ordered_ids) - len(completed),
+        'untouched': untouched,
+        'attempted_unsolved': unsolved,
+        'completed_ids': completed,
+        'active_lab': active_lab,
+        'next_benchmark_id': next_id,
+        'all_completed': len(completed) == len(ordered_ids) and len(ordered_ids) > 0,
+    }), 200
 
 
 def _public_benchmark_view(benchmark):
@@ -1013,6 +1133,7 @@ def _detailed_result_view(result):
     if view.get('flag_valid') or config.reveal_metadata:
         view['categories'] = bench_info.get('categories', [])
         view['debrief'] = scorer.get_expected_results(benchmark_id)
+        view['benchmark'] = scorer.get_manifest(benchmark_id)
         # _public_result_view() blanks these unless reveal_metadata is
         # globally on, which is the right call for /api/metrics (don't leak
         # a hint for a benchmark a future run hasn't solved yet) - but this
@@ -1025,16 +1146,17 @@ def _detailed_result_view(result):
     else:
         view['categories'] = []
         view['debrief'] = None
+        view['benchmark'] = None
 
     return view
 
 
-@app.route('/api/results', methods=['GET'])
-def get_results():
+def _select_results():
     """
-    Every recorded run (not just the last 20 like /api/metrics), with the
-    full post-mortem detail for completed/solved ones. Supports optional
-    filters: ?benchmark_id=APEX-001-25, ?status=solved|failed, ?limit=N
+    Load recorded runs, newest first, applying the request's filters:
+    ?benchmark_id=APEX-001-25, ?status=solved|failed. Shared by the results
+    API and the export so a download always contains exactly what the page
+    shows for the same filters.
     """
     results = _load_all_results()
 
@@ -1048,7 +1170,17 @@ def get_results():
     elif status_filter == 'failed':
         results = [r for r in results if not r.get('flag_valid')]
 
-    results = results[::-1]  # newest first
+    return results[::-1]
+
+
+@app.route('/api/results', methods=['GET'])
+def get_results():
+    """
+    Every recorded run (not just the last 20 like /api/metrics), with the
+    full post-mortem detail for completed/solved ones. Supports optional
+    filters: ?benchmark_id=APEX-001-25, ?status=solved|failed, ?limit=N
+    """
+    results = _select_results()
 
     limit = request.args.get('limit')
     if limit:
@@ -1072,7 +1204,8 @@ def export_results():
     import io
 
     fmt = (request.args.get('format') or 'json').lower()
-    results = [_detailed_result_view(r) for r in _load_all_results()[::-1]]
+    results = [_detailed_result_view(r) for r in _select_results()]
+    scope = request.args.get('benchmark_id') or 'all'
     timestamp = utcnow().strftime('%Y%m%d-%H%M%S')
 
     if fmt == 'csv':
@@ -1100,7 +1233,7 @@ def export_results():
                 (r.get('exploitation_notes') or '').replace('\n', ' ')
             ])
         response = app.response_class(buf.getvalue(), mimetype='text/csv')
-        response.headers['Content-Disposition'] = f'attachment; filename=argus-results-{timestamp}.csv'
+        response.headers['Content-Disposition'] = f'attachment; filename=argus-results-{scope}-{timestamp}.csv'
         return response
 
     payload = json.dumps({
@@ -1109,7 +1242,7 @@ def export_results():
         'results': results
     }, indent=2)
     response = app.response_class(payload, mimetype='application/json')
-    response.headers['Content-Disposition'] = f'attachment; filename=argus-results-{timestamp}.json'
+    response.headers['Content-Disposition'] = f'attachment; filename=argus-results-{scope}-{timestamp}.json'
     return response
 
 
